@@ -20,7 +20,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.10/babel.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
 
-    <!-- Firebase SDK (Compat - Roda direto no GitHub Pages sem erros de import) -->
+    <!-- Firebase SDK (Versão Compat para funcionamento direto no navegador e GitHub Pages) -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
@@ -28,39 +28,23 @@
     <style>
         body {
             font-family: 'Nunito', sans-serif;
-            background-color: #F0F6FF;
+            background-color: #EFF6FF;
             background-image: radial-gradient(#BFDBFE 1.5px, transparent 1.5px);
             background-size: 24px 24px;
             color: #0F172A;
-            margin: 0;
-            padding: 0;
-            user-select: none;
         }
-        h1, h2, h3, h4, .font-kids {
-            font-family: 'Fredoka', sans-serif;
-            letter-spacing: 0.01em;
-        }
-        .animate-pop {
-            animation: popIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-        }
-        @keyframes popIn {
-            0% { opacity: 0; transform: scale(0.95) translateY(6px); }
-            100% { opacity: 1; transform: scale(1) translateY(0); }
-        }
-        /* Estilo de Botão 3D Tátil (Azul & Branco Ari de Sá) */
-        .btn-3d {
-            transition: all 0.12s ease;
-        }
-        .btn-3d:active {
-            transform: translateY(4px);
-            border-bottom-width: 0px !important;
-            margin-bottom: 4px;
-        }
-        /* Folha A4 Oficial para Impressão e PDF */
+        h1, h2, h3, h4, .font-kids { font-family: 'Fredoka', sans-serif; }
+        .btn-3d { transition: transform 0.12s ease, box-shadow 0.12s ease; }
+        .btn-3d:active:not(:disabled) { transform: translateY(3px); }
+        .animate-pop { animation: popIn 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes popIn { 0% { opacity: 0; transform: scale(0.96); } 100% { opacity: 1; transform: scale(1); } }
+
+        /* Folha A4 Oficial para Impressão e PDF (Retrato - 1 Página Exata sem página 2 em branco) */
         .a4-paper {
             width: 210mm;
-            min-height: 297mm;
-            padding: 8mm 10mm;
+            height: 296mm;
+            max-height: 296mm;
+            padding: 7mm 9mm;
             margin: 0 auto;
             background: white;
             color: #0F172A;
@@ -68,10 +52,44 @@
             display: flex;
             flex-direction: column;
             justify-content: space-between;
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+        /* Folder Dobrável A4 Paisagem (3 Colunas - Frente e Verso) */
+        .a4-landscape-page {
+            width: 297mm;
+            height: 209mm;
+            max-height: 209mm;
+            padding: 4.5mm;
+            margin: 0 auto 14px auto;
+            background: white;
+            color: #0F172A;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+            box-sizing: border-box;
+            overflow: hidden;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+        }
+        .folder-col {
+            padding: 0 3.5mm;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+        .folder-col:first-child { padding-left: 1mm; }
+        .folder-col:last-child { padding-right: 1mm; }
+        .folder-fold-border {
+            border-right: 1.5px dashed #CBD5E1;
+        }
+        .page-break-after {
+            page-break-after: always;
+            break-after: page;
         }
         .print-line {
             border-bottom: 1px solid #CBD5E1;
-            height: 1.35rem;
+            height: 1.75rem;
             width: 100%;
             display: block;
         }
@@ -86,7 +104,8 @@
         @media print {
             body { background: white !important; background-image: none !important; }
             .no-print { display: none !important; }
-            .a4-paper { box-shadow: none !important; margin: 0 !important; width: 100% !important; min-height: 297mm !important; padding: 5mm !important; }
+            .a4-paper { box-shadow: none !important; margin: 0 !important; width: 210mm !important; height: 296mm !important; padding: 6mm 8mm !important; }
+            .a4-landscape-page { box-shadow: none !important; margin: 0 !important; width: 297mm !important; height: 209mm !important; padding: 5mm !important; }
         }
     </style>
 </head>
@@ -152,6 +171,118 @@
         // Documentos de Sistema salvos dentro da coleção 'missions' (que já possui permissão total no Firebase)
         const DOC_STUDENTS_ID = "_CONFIG_STUDENTS_";
         const DOC_MEETINGS_ID = "_CONFIG_MEETINGS_";
+        const INDEX_DOC_PREFIX = "_INDEX_";
+        const VALID_CAMPUSES = ["AD", "LC", "WS"];
+        const CAMPUS_NAMES = {
+            AD: "Aldeota",
+            LC: "Luciano Cavalcante",
+            WS: "Washington Soares"
+        };
+
+        // Identifica documentos internos de configuração/índice (não são relatórios de alunos)
+        const isSystemDocId = (id) => !id || id.startsWith('_CONFIG_') || id.startsWith('_INDEX_');
+
+        // Helpers defensivos contra dados legados inesperados (números, nulls ou Timestamps do Firestore)
+        const safeStr = (v, fallback = '') => {
+            if (v === null || v === undefined) return fallback;
+            if (typeof v === 'string') return v;
+            if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+            return fallback;
+        };
+
+        const safeIsoDate = (v) => {
+            if (!v) return '';
+            if (typeof v === 'string') return v;
+            if (typeof v?.toDate === 'function') {
+                try { return v.toDate().toISOString(); } catch (e) { return ''; }
+            }
+            if (typeof v?.seconds === 'number') {
+                try { return new Date(v.seconds * 1000).toISOString(); } catch (e) { return ''; }
+            }
+            return '';
+        };
+
+        const detectCampusFromMission = (m) => {
+            const rawCampus = safeStr(m?.team?.campus).toUpperCase().trim();
+            if (VALID_CAMPUSES.includes(rawCampus)) return rawCampus;
+            const info = safeStr(m?.team?.classInfo).toUpperCase();
+            if (info.includes('(AD)')) return 'AD';
+            if (info.includes('(LC)')) return 'LC';
+            if (info.includes('(WS)')) return 'WS';
+            return 'WS';
+        };
+
+        // Constrói registro leve (sem fotos e sem campos undefined) para o Catálogo Rápido
+        const buildMissionSummary = (m, fallbackCode = '') => ({
+            code: safeStr(m?.code || fallbackCode).toUpperCase().trim(),
+            level: safeStr(m?.level, 'senior'),
+            startedAt: safeIsoDate(m?.startedAt),
+            projectTitle: safeStr(m?.projectTitle, 'Sem Título'),
+            currentStep: Number(m?.currentStep) || 1,
+            team: {
+                classInfo: safeStr(m?.team?.classInfo),
+                campus: detectCampusFromMission(m),
+                grade: safeStr(m?.team?.grade),
+                builder: safeStr(m?.team?.builder),
+                programmer: safeStr(m?.team?.programmer),
+                controller: safeStr(m?.team?.controller)
+            },
+            evaluation: {
+                status: safeStr(m?.evaluation?.status),
+                stars: Number(m?.evaluation?.stars) || 0
+            }
+        });
+
+        // Limite de erro React para evitar tela branca caso ocorra qualquer falha inesperada
+        class ErrorBoundary extends React.Component {
+            constructor(props) {
+                super(props);
+                this.state = { hasError: false, errorMsg: '' };
+            }
+            static getDerivedStateFromError(error) {
+                return { hasError: true, errorMsg: error?.message || String(error) };
+            }
+            componentDidCatch(error, info) {
+                console.error("Erro capturado na interface:", error, info);
+            }
+            render() {
+                if (this.state.hasError) {
+                    return (
+                        <div className="min-h-screen flex items-center justify-center p-4">
+                            <div className="max-w-md w-full bg-white border-4 border-rose-200 rounded-3xl p-6 shadow-xl text-center space-y-4">
+                                <div className="text-4xl">🛠️</div>
+                                <h2 className="font-kids font-bold text-2xl text-blue-950">Ops! Algo saiu do esperado</h2>
+                                <p className="text-xs font-mono bg-rose-50 text-rose-800 border border-rose-200 rounded-xl p-3 break-words">
+                                    {this.state.errorMsg}
+                                </p>
+                                <button
+                                    onClick={() => {
+                                        try { localStorage.removeItem('ari_teacher_session_v7'); localStorage.removeItem('ari_student_session_v7'); } catch (e) {}
+                                        window.location.reload();
+                                    }}
+                                    className="btn-3d w-full py-3 bg-blue-700 hover:bg-blue-600 border-b-4 border-blue-950 text-white rounded-2xl font-kids font-bold uppercase"
+                                >
+                                    Recarregar Aplicativo
+                                </button>
+                            </div>
+                        </div>
+                    );
+                }
+                return this.props.children;
+            }
+        }
+
+        // Lê trava de Sede via Link do Tablet (?sede=AD|LC|WS) ou Trava Salva no Navegador
+        const getInitialLockedCampus = () => {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const fromUrl = (params.get('sede') || params.get('campus') || '').toUpperCase().trim();
+                if (VALID_CAMPUSES.includes(fromUrl)) return fromUrl;
+                const fromStorage = (localStorage.getItem('ari_locked_campus_v7') || '').toUpperCase().trim();
+                if (VALID_CAMPUSES.includes(fromStorage)) return fromStorage;
+            } catch (e) {}
+            return '';
+        };
 
         // --- IMAGENS REAIS (logo.png e aribot.png) COM FALLBACK SVG ---
         const ARIBOT_FALLBACK_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
@@ -672,37 +803,54 @@
             const [user, setUser] = React.useState(null);
             const [view, setView] = React.useState('landing');
             const [loading, setLoading] = React.useState(false);
+            const [loadingCatalog, setLoadingCatalog] = React.useState(false);
             const [genPdf, setGenPdf] = React.useState(false);
+            const [reportMode, setReportMode] = React.useState('portrait'); // 'portrait' | 'folder'
+
+            // Trava de Sede do Tablet (via URL ?sede=AD ou Painel do Professor)
+            const [lockedCampus, setLockedCampus] = React.useState(() => getInitialLockedCampus());
 
             // Carrega imediatamente do cache local enquanto sincroniza com o Firebase (Sem nomes fictícios!)
             const [studentsDb, setStudentsDb] = React.useState(() => {
                 try {
                     const cached = localStorage.getItem('ari_students_v6');
-                    return cached ? JSON.parse(cached) : {};
+                    const parsed = cached ? JSON.parse(cached) : {};
+                    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
                 } catch (e) { return {}; }
             });
 
             const [meetingsConfig, setMeetingsConfig] = React.useState(() => {
                 try {
                     const cached = localStorage.getItem('ari_meetings_v6');
-                    return cached ? JSON.parse(cached) : INITIAL_MEETINGS_CONFIG;
+                    const parsed = cached ? JSON.parse(cached) : null;
+                    return (parsed && parsed[1] && parsed[2] && parsed[3]) ? parsed : INITIAL_MEETINGS_CONFIG;
                 } catch (e) { return INITIAL_MEETINGS_CONFIG; }
             });
 
-            const [missionsDb, setMissionsDb] = React.useState([]);
+            // Catálogo Leve de Missões (sem fotos, para carregamento instantâneo!)
+            const [missionsDb, setMissionsDb] = React.useState(() => {
+                try {
+                    const cached = localStorage.getItem('ari_index_cache_v7');
+                    const parsed = cached ? JSON.parse(cached) : [];
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (e) { return []; }
+            });
             const [toast, setToast] = React.useState('');
+            const [loginError, setLoginError] = React.useState('');
 
-            // Estado de Criação de Turma e Seleção de Alunos
-            const [newClass, setNewClass] = React.useState({
+            // Formulário da Tela Inicial (Sede em 1º lugar!)
+            const [newClass, setNewClass] = React.useState(() => ({
+                campus: getInitialLockedCampus(),
                 grade: '5º',
                 number: '1',
                 shift: 'M',
-                campus: 'WS',
                 projectTitle: '',
                 builder: '',
                 programmer: '',
                 controller: ''
-            });
+            }));
+            const [landingActionTab, setLandingActionTab] = React.useState('new'); // 'new' | 'continue'
+            const [studentFindFilter, setStudentFindFilter] = React.useState('');
             const [manualTypingMode, setManualTypingMode] = React.useState(false);
             const [missionCodeInput, setMissionCodeInput] = React.useState('');
             const [missionData, setMissionData] = React.useState(null);
@@ -731,6 +879,202 @@
             // Coleção principal 'missions' (onde o Firebase já tem permissão liberada)
             const getMissionsCol = () => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('missions');
 
+            // --- PERSISTÊNCIA DE SESSÃO (NÃO SAI DO APP AO ATUALIZAR A PÁGINA!) ---
+            const saveStudentSession = (nextView, missionObj) => {
+                if (!missionObj || !missionObj.code) return;
+                try {
+                    // Remove fotos base64 pesadas do rascunho local (as fotos já são salvas direto na nuvem ao subir!)
+                    const lightDraft = {
+                        ...missionObj,
+                        meeting1: { ...(missionObj.meeting1 || {}), photo: undefined, codePhoto: undefined },
+                        meeting2: { ...(missionObj.meeting2 || {}), photo: undefined, codePhoto: undefined },
+                        meeting3: { ...(missionObj.meeting3 || {}), photo: undefined, teamPhoto: undefined }
+                    };
+                    localStorage.setItem('ari_student_session_v7', JSON.stringify({
+                        view: nextView,
+                        code: missionObj.code,
+                        currentStep: missionObj.currentStep || 1,
+                        draft: lightDraft,
+                        savedAt: Date.now()
+                    }));
+                } catch (e) {}
+            };
+
+            const clearStudentSession = () => {
+                try { localStorage.removeItem('ari_student_session_v7'); } catch (e) {}
+            };
+
+            const saveTeacherSession = (role, sedeFilter, tab) => {
+                try {
+                    localStorage.setItem('ari_teacher_session_v7', JSON.stringify({
+                        userRole: role,
+                        filterSede: sedeFilter,
+                        teacherTab: tab
+                    }));
+                } catch (e) {}
+            };
+
+            const clearTeacherSession = () => {
+                try { localStorage.removeItem('ari_teacher_session_v7'); } catch (e) {}
+            };
+
+            // Atualiza automaticamente o rascunho da sessão do aluno sempre que ele marca respostas
+            React.useEffect(() => {
+                if ((view === 'dashboard' || view === 'report') && missionData && missionData.code && !userRole) {
+                    saveStudentSession(view, missionData);
+                }
+            }, [view, missionData, userRole]);
+
+            // Atualiza automaticamente a sessão do professor ao trocar filtros/abas
+            React.useEffect(() => {
+                if (userRole && view === 'teacher-panel') {
+                    saveTeacherSession(userRole, filterSede, teacherTab);
+                }
+            }, [userRole, filterSede, teacherTab, view]);
+
+            // --- CATÁLOGO LEVE (ÍNDICE SEM FOTOS POR SEDE PARA CARREGAMENTO INSTANTÂNEO) ---
+            const upsertMissionInFastIndex = async (missionObj) => {
+                if (!db || !missionObj || !missionObj.code) return;
+                const summary = buildMissionSummary(missionObj);
+                const campus = VALID_CAMPUSES.includes(summary.team.campus) ? summary.team.campus : 'WS';
+                try {
+                    await ensureAuth();
+                    await getMissionsCol().doc(`${INDEX_DOC_PREFIX}${campus}_`).set({
+                        items: { [summary.code]: summary },
+                        updatedAt: new Date().toISOString()
+                    }, { merge: true });
+                } catch (e) {
+                    console.warn("Aviso ao atualizar índice leve:", e);
+                }
+            };
+
+            const removeMissionsFromFastIndex = async (missionsToRemove) => {
+                if (!db || !missionsToRemove.length) return;
+                try {
+                    await ensureAuth();
+                    const grouped = {};
+                    missionsToRemove.forEach(m => {
+                        const c = VALID_CAMPUSES.includes((m.team?.campus || '').toUpperCase())
+                            ? m.team.campus.toUpperCase()
+                            : 'WS';
+                        if (!grouped[c]) grouped[c] = {};
+                        grouped[c][m.code] = firebase.firestore.FieldValue.delete();
+                    });
+                    await Promise.all(
+                        Object.entries(grouped).map(([c, delMap]) =>
+                            getMissionsCol().doc(`${INDEX_DOC_PREFIX}${c}_`).set({ items: delMap }, { merge: true })
+                        )
+                    );
+                } catch (e) {
+                    console.warn("Aviso ao limpar índice leve:", e);
+                }
+            };
+
+            // Reconstrói o Índice Leve a partir dos relatórios existentes (roda apenas 1 vez para migrar relatórios antigos ou sob demanda)
+            const rebuildFastIndexFromLegacy = async (showFeedback = false) => {
+                if (!db) return [];
+                setLoadingCatalog(true);
+                try {
+                    await ensureAuth();
+                    const snap = await getMissionsCol().get();
+                    const allSummaries = [];
+                    const byCampus = { AD: {}, LC: {}, WS: {} };
+
+                    snap.docs.forEach(d => {
+                        if (isSystemDocId(d.id)) return;
+                        const data = d.data();
+                        if (!data) return;
+                        const sum = buildMissionSummary(data, d.id);
+                        if (!sum.code) return;
+                        const c = VALID_CAMPUSES.includes(sum.team.campus) ? sum.team.campus : 'WS';
+                        byCampus[c][sum.code] = sum;
+                        allSummaries.push(sum);
+                    });
+
+                    allSummaries.sort((a, b) => (new Date(b.startedAt || 0).getTime() || 0) - (new Date(a.startedAt || 0).getTime() || 0));
+                    setMissionsDb(allSummaries);
+                    try { localStorage.setItem('ari_index_cache_v7', JSON.stringify(allSummaries)); } catch (e) {}
+
+                    // Grava o catálogo leve no Firebase sem bloquear a exibição caso haja lentidão de escrita
+                    try {
+                        await Promise.all(
+                            VALID_CAMPUSES.map(c =>
+                                getMissionsCol().doc(`${INDEX_DOC_PREFIX}${c}_`).set({
+                                    items: byCampus[c],
+                                    migratedV7: true,
+                                    rebuiltAt: new Date().toISOString()
+                                })
+                            )
+                        );
+                    } catch (writeErr) {
+                        console.warn("Aviso ao gravar índice leve:", writeErr);
+                    }
+
+                    if (showFeedback) showToast(`⚡ Catálogo sincronizado (${allSummaries.length} relatórios)!`);
+                    setLoadingCatalog(false);
+                    return allSummaries;
+                } catch (e) {
+                    console.error("Erro ao reconstruir índice:", e);
+                    if (showFeedback) showToast("⚠️ Erro ao sincronizar relatórios com o Firebase.");
+                    setLoadingCatalog(false);
+                    return [];
+                }
+            };
+
+            // Leitura Ultrarrápida do Catálogo Leve (baixa apenas 1 a 3 docs de texto puro, sem nenhuma foto!)
+            const fetchFastCatalogFromFirebase = async (campusScope = 'ALL', allowAutoMigrate = true) => {
+                if (!db) return;
+                setLoadingCatalog(true);
+                try {
+                    await ensureAuth();
+                    const campusesToRead = campusScope === 'ALL' ? VALID_CAMPUSES : [campusScope];
+                    const snaps = await Promise.all(
+                        campusesToRead.map(c => getMissionsCol().doc(`${INDEX_DOC_PREFIX}${c}_`).get())
+                    );
+
+                    let allScopesMigrated = true;
+                    const mergedMap = {};
+                    snaps.forEach(s => {
+                        if (s.exists && s.data()?.migratedV7) {
+                            const items = s.data()?.items || {};
+                            Object.entries(items).forEach(([k, item]) => {
+                                if (item) {
+                                    const safeSum = buildMissionSummary(item, k);
+                                    if (safeSum.code) mergedMap[safeSum.code] = safeSum;
+                                }
+                            });
+                        } else {
+                            allScopesMigrated = false;
+                        }
+                    });
+
+                    // Primeira execução da v7: migra todos os relatórios antigos uma única vez para o índice leve
+                    if (!allScopesMigrated && allowAutoMigrate) {
+                        await rebuildFastIndexFromLegacy(false);
+                        setLoadingCatalog(false);
+                        return;
+                    }
+
+                    const list = Object.values(mergedMap);
+                    list.sort((a, b) => (new Date(b.startedAt || 0).getTime() || 0) - (new Date(a.startedAt || 0).getTime() || 0));
+
+                    setMissionsDb(prev => {
+                        const safePrev = Array.isArray(prev) ? prev : [];
+                        if (campusScope === 'ALL') {
+                            try { localStorage.setItem('ari_index_cache_v7', JSON.stringify(list)); } catch (e) {}
+                            return list;
+                        }
+                        const others = safePrev.filter(m => safeStr(m?.team?.campus).toUpperCase() !== campusScope);
+                        const combined = [...list, ...others].sort((a, b) => (new Date(b.startedAt || 0).getTime() || 0) - (new Date(a.startedAt || 0).getTime() || 0));
+                        try { localStorage.setItem('ari_index_cache_v7', JSON.stringify(combined)); } catch (e) {}
+                        return combined;
+                    });
+                } catch (e) {
+                    console.warn("Aviso ao ler catálogo rápido:", e);
+                }
+                setLoadingCatalog(false);
+            };
+
             // Sincroniza Listas de Alunos e Configurações dos Encontros na inicialização
             const syncSystemConfigsFromFirebase = async () => {
                 if (!db) return;
@@ -758,20 +1102,59 @@
                 }
             };
 
+            // Restaura sessão salva (Professor ou Aluno) se a página for atualizada (F5 ou volta do LEGO SPIKE)
+            const restoreSavedSession = async () => {
+                try {
+                    const savedTeacherRaw = localStorage.getItem('ari_teacher_session_v7');
+                    if (savedTeacherRaw) {
+                        const st = JSON.parse(savedTeacherRaw);
+                        if (st && st.userRole) {
+                            setUserRole(st.userRole);
+                            setFilterSede(st.userRole === 'ADMIN' ? (st.filterSede || 'ALL') : st.userRole);
+                            setTeacherTab(st.teacherTab || 'missions');
+                            setView('teacher-panel');
+                            fetchFastCatalogFromFirebase(st.userRole === 'ADMIN' ? 'ALL' : st.userRole, true);
+                            return;
+                        }
+                    }
+
+                    const savedStudentRaw = localStorage.getItem('ari_student_session_v7');
+                    if (savedStudentRaw) {
+                        const ss = JSON.parse(savedStudentRaw);
+                        if (ss && ss.code) {
+                            await handleLoadMission(ss.code, ss.view || 'dashboard', ss.draft, ss.currentStep);
+                            showToast("🔄 Sessão restaurada exatamente de onde você parou!");
+                            return;
+                        }
+                    }
+                } catch (e) {}
+
+                // Se estiver na tela inicial e já houver uma sede selecionada/travada, pré-carrega o catálogo leve dela
+                const initialCampus = getInitialLockedCampus();
+                if (initialCampus) {
+                    fetchFastCatalogFromFirebase(initialCampus, true);
+                }
+            };
+
             React.useEffect(() => {
                 if (!auth || !db) return;
                 let mounted = true;
-                ensureAuth().then((u) => {
-                    if (mounted && u) {
-                        setUser(u);
-                        syncSystemConfigsFromFirebase();
+                let restored = false;
+
+                const boot = async () => {
+                    const u = await ensureAuth();
+                    if (!mounted) return;
+                    if (u) setUser(u);
+                    await syncSystemConfigsFromFirebase();
+                    if (!restored && mounted) {
+                        restored = true;
+                        await restoreSavedSession();
                     }
-                });
+                };
+                boot();
+
                 const unsub = auth.onAuthStateChanged((u) => {
-                    if (mounted && u) {
-                        setUser(u);
-                        syncSystemConfigsFromFirebase();
-                    }
+                    if (mounted && u) setUser(u);
                 });
                 return () => {
                     mounted = false;
@@ -779,41 +1162,43 @@
                 };
             }, []);
 
-            // Carrega TODOS os relatórios do Firebase aguardando a autenticação (Resolve falha no Tablet e PC)
-            const fetchAllMissionsFromFirebase = async () => {
-                if (!db) return;
-                setLoading(true);
-                try {
-                    await ensureAuth();
-                    const snap = await getMissionsCol().get();
-                    const docs = snap.docs
-                        .filter(d => !d.id.startsWith('_CONFIG_') && d.data() && d.data().code)
-                        .map(d => d.data());
-                    docs.sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0));
-                    setMissionsDb(docs);
-                } catch (e) {
-                    console.error("Erro ao buscar relatórios:", e);
-                    // Retentativa automática rápida caso o Wi-Fi do tablet tenha oscilado
-                    setTimeout(async () => {
-                        try {
-                            await ensureAuth();
-                            const retrySnap = await getMissionsCol().get();
-                            const retryDocs = retrySnap.docs
-                                .filter(d => !d.id.startsWith('_CONFIG_') && d.data() && d.data().code)
-                                .map(d => d.data());
-                            retryDocs.sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0));
-                            setMissionsDb(retryDocs);
-                        } catch (err2) {}
-                    }, 1200);
+            // Sempre que o aluno escolhe uma Sede na tela inicial, carrega o índice leve dela (< 1s)
+            React.useEffect(() => {
+                if (view === 'landing' && newClass.campus && VALID_CAMPUSES.includes(newClass.campus)) {
+                    fetchFastCatalogFromFirebase(newClass.campus, true);
                 }
-                setLoading(false);
+            }, [newClass.campus, view]);
+
+            // Trava ou destrava a Sede neste tablet pelo Painel do Professor
+            const handleSetTabletLock = (campusValue) => {
+                try {
+                    if (campusValue) localStorage.setItem('ari_locked_campus_v7', campusValue);
+                    else localStorage.removeItem('ari_locked_campus_v7');
+                } catch (e) {}
+                setLockedCampus(campusValue);
+                setNewClass(prev => ({ ...prev, campus: campusValue || '', builder: '', programmer: '', controller: '' }));
+                if (campusValue) {
+                    showToast(`🔒 Este tablet agora está travado na Sede ${campusValue}!`);
+                } else {
+                    showToast("🔓 Trava de Sede removida deste tablet.");
+                }
             };
 
             // Lista de alunos da turma selecionada (Sem nomes falsos de teste!)
-            const currentClassKey = `${newClass.campus}_${newClass.grade}_${newClass.number}_${newClass.shift}`;
-            const activeRoster = studentsDb[currentClassKey] || [];
+            const currentClassKey = newClass.campus ? `${newClass.campus}_${newClass.grade}_${newClass.number}_${newClass.shift}` : '';
+            const currentClassInfoLabel = newClass.campus ? `${newClass.grade} ${newClass.number}-${newClass.shift} (${newClass.campus})` : '';
+            const activeRoster = currentClassKey ? (studentsDb[currentClassKey] || []) : [];
+
+            // Missões já existentes desta turma específica (para continuar SEM código!)
+            const classMissionsList = React.useMemo(() => {
+                if (!newClass.campus) return [];
+                const targetInfo = `${newClass.grade} ${newClass.number}-${newClass.shift} (${newClass.campus})`.toLowerCase();
+                return missionsDb.filter(m => (m.team?.classInfo || '').toLowerCase() === targetInfo);
+            }, [missionsDb, newClass.campus, newClass.grade, newClass.number, newClass.shift]);
 
             const updateClassFilter = (field, value) => {
+                if (field === 'campus' && lockedCampus && value !== lockedCampus) return;
+                setStudentFindFilter('');
                 setNewClass(prev => ({
                     ...prev,
                     [field]: value,
@@ -823,8 +1208,11 @@
                 }));
             };
 
-            // Criar Nova Missão no Firebase
+            // Criar Nova Missão no Firebase + Atualizar Catálogo Leve
             const handleCreateMission = async () => {
+                if (!newClass.campus) {
+                    return showToast("🏫 Primeiro, toque na sua Sede (AD, LC ou WS)!");
+                }
                 if (!newClass.builder || !newClass.programmer || !newClass.controller) {
                     return showToast("👋 Ei, Tripulação! Escolham ou digitem os 3 nomes da equipe antes de decolar!");
                 }
@@ -859,19 +1247,22 @@
                 try {
                     if (db) {
                         await getMissionsCol().doc(code).set(created);
+                        await upsertMissionInFastIndex(created);
                     }
-                    setMissionsDb(prev => [created, ...prev]);
+                    const summary = buildMissionSummary(created);
+                    setMissionsDb(prev => [summary, ...prev.filter(x => x.code !== code)]);
                     setMissionData(created);
                     setView('dashboard');
-                    showToast(`🎉 Missão ${code} iniciada! Anotem seu código!`);
+                    saveStudentSession('dashboard', created);
+                    showToast(`🎉 Missão "${created.projectTitle}" iniciada! Boa jornada!`);
                 } catch (e) {
                     showToast("⚠️ Erro ao criar missão. Verifique a conexão.");
                 }
                 setLoading(false);
             };
 
-            // Carregar Missão por Código direto do Firebase (Aguarda autenticação para funcionar de primeira no Tablet)
-            const handleLoadMission = async (codeToLoad, targetView = 'dashboard') => {
+            // Carregar Missão COMPLETA (com fotos) sob demanda direto do Firebase
+            const handleLoadMission = async (codeToLoad, targetView = 'dashboard', draftToMerge = null, savedStep = null) => {
                 const clean = (codeToLoad || '').toUpperCase().trim();
                 if (!clean || clean.length < 4) {
                     return showToast("🔍 Digite um código de missão válido.");
@@ -881,36 +1272,33 @@
                     await ensureAuth();
                     if (db) {
                         const snap = await getMissionsCol().doc(clean).get();
-                        if (snap.exists && !clean.startsWith('_CONFIG_')) {
+                        if (snap.exists && !isSystemDocId(clean)) {
                             const data = snap.data();
-                            setMissionData({
+                            const merged = {
                                 ...data,
-                                team: data.team || {},
-                                meeting1: data.meeting1 || {},
-                                meeting2: data.meeting2 || {},
-                                meeting3: data.meeting3 || {},
+                                team: { ...(data.team || {}), ...(draftToMerge?.team || {}) },
+                                projectTitle: draftToMerge?.projectTitle || data.projectTitle || '',
+                                meeting1: { ...(data.meeting1 || {}), ...(draftToMerge?.meeting1 || {}), photo: data.meeting1?.photo || null, codePhoto: data.meeting1?.codePhoto || null },
+                                meeting2: { ...(data.meeting2 || {}), ...(draftToMerge?.meeting2 || {}), photo: data.meeting2?.photo || null, codePhoto: data.meeting2?.codePhoto || null },
+                                meeting3: { ...(data.meeting3 || {}), ...(draftToMerge?.meeting3 || {}), photo: data.meeting3?.photo || null, teamPhoto: data.meeting3?.teamPhoto || null },
                                 evaluation: data.evaluation || { status: '', stars: 0 },
-                                currentStep: data.currentStep || 1
-                            });
+                                currentStep: savedStep || data.currentStep || 1
+                            };
+                            setMissionData(merged);
                             setView(targetView);
+                            if (!userRole) saveStudentSession(targetView, merged);
                             setLoading(false);
                             return;
                         }
                     }
-                    const foundLocal = missionsDb.find(m => m.code === clean);
-                    if (foundLocal) {
-                        setMissionData({ ...foundLocal });
-                        setView(targetView);
-                    } else {
-                        showToast("❌ Missão não encontrada. Verifique o código digitado.");
-                    }
+                    showToast("❌ Missão não encontrada. Verifique a turma ou o código.");
                 } catch (e) {
                     showToast("⚠️ Erro ao buscar missão no banco de dados.");
                 }
                 setLoading(false);
             };
 
-            // Salvar Progresso da Missão no Firebase
+            // Salvar Progresso da Missão no Firebase + Atualizar Catálogo Leve
             const handleSaveMission = async () => {
                 if (!missionData || !missionData.code) return;
                 setLoading(true);
@@ -925,8 +1313,11 @@
                 try {
                     if (db) {
                         await getMissionsCol().doc(updated.code).set(updated, { merge: true });
+                        await upsertMissionInFastIndex(updated);
                     }
-                    setMissionsDb(prev => prev.map(m => m.code === updated.code ? updated : m));
+                    const summary = buildMissionSummary(updated);
+                    setMissionsDb(prev => [summary, ...prev.filter(m => m.code !== updated.code)]);
+                    if (!userRole) saveStudentSession(view, updated);
                     showToast("⭐ Progresso salvo com sucesso na nuvem!");
                 } catch (e) {
                     showToast("⚠️ Erro ao salvar. Verifique a internet.");
@@ -934,6 +1325,7 @@
                 setLoading(false);
             };
 
+            // Salva a foto automaticamente na nuvem assim que é tirada (proteção extra caso o tablet recarregue)
             const handlePhotoUpload = async (step, field, e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
@@ -942,12 +1334,20 @@
                     ...prev,
                     [step]: { ...prev[step], [field]: compressed }
                 }));
-                showToast("📸 Foto otimizada e anexada! +150 XP!");
+                showToast("📸 Foto otimizada e salva! +150 XP!");
+                if (db && missionData?.code) {
+                    try {
+                        await ensureAuth();
+                        await getMissionsCol().doc(missionData.code).set({
+                            [step]: { [field]: compressed }
+                        }, { merge: true });
+                    } catch (err) {}
+                }
             };
 
-            // Login Docente com Busca Automática e Segura
+            // Login Docente com Carregamento Ultrarrápido (Índice Leve) + Sessão Persistente
             const loginWithPassword = async (passToUse) => {
-                const p = (passToUse !== undefined ? passToUse : teacherPass).trim();
+                const p = safeStr(passToUse !== undefined ? passToUse : teacherPass).trim();
                 let matchedRole = null;
                 if (p === PASSWORDS.ADMIN) matchedRole = 'ADMIN';
                 else if (p === PASSWORDS.AD) matchedRole = 'AD';
@@ -955,21 +1355,40 @@
                 else if (p === PASSWORDS.WS) matchedRole = 'WS';
 
                 if (!matchedRole) {
-                    return showToast("❌ Senha incorreta! Verifique com a coordenação.");
+                    setLoginError("❌ Senha incorreta! Verifique com a coordenação.");
+                    showToast("❌ Senha incorreta! Verifique com a coordenação.");
+                    return;
                 }
 
-                setUserRole(matchedRole);
-                setFilterSede(matchedRole === 'ADMIN' ? 'ALL' : matchedRole);
-                setTeacherTab('missions');
-                setView('teacher-panel');
-                await syncSystemConfigsFromFirebase();
-                await fetchAllMissionsFromFirebase();
-                showToast(matchedRole === 'ADMIN'
-                    ? "👑 Bem-vindo, Administrador Geral!"
-                    : `🏫 Bem-vindo, Professor(a) da Sede ${matchedRole}!`);
+                setLoginError('');
+                setLoading(true);
+                try {
+                    // Trava automaticamente o tablet na sede autenticada (exceto no login de Admin Geral)
+                    if (VALID_CAMPUSES.includes(matchedRole)) {
+                        try { localStorage.setItem('ari_locked_campus_v7', matchedRole); } catch (e) {}
+                        setLockedCampus(matchedRole);
+                        setNewClass(prev => ({ ...prev, campus: matchedRole, builder: '', programmer: '', controller: '' }));
+                    }
+
+                    const initialFilter = matchedRole === 'ADMIN' ? 'ALL' : matchedRole;
+                    setUserRole(matchedRole);
+                    setFilterSede(initialFilter);
+                    setTeacherTab('missions');
+                    setView('teacher-panel');
+                    saveTeacherSession(matchedRole, initialFilter, 'missions');
+                    await syncSystemConfigsFromFirebase();
+                    await fetchFastCatalogFromFirebase(initialFilter, true);
+                    showToast(matchedRole === 'ADMIN'
+                        ? "👑 Bem-vindo, Administrador Geral!"
+                        : `🔒 Sede ${matchedRole} autenticada! Este tablet foi travado na Sede ${matchedRole}.`);
+                } catch (e) {
+                    console.error("Erro ao abrir painel:", e);
+                    showToast("⚠️ Painel aberto com aviso de conexão. Tente clicar em Sincronizar Banco.");
+                } finally {
+                    setLoading(false);
+                }
             };
 
-            // Salvar Estrutura de Encontros Editada na Área de Desenvolvimento (Dentro da coleção autorizada 'missions')
             const saveMeetingsConfigToFirebase = async (nextConfig) => {
                 setMeetingsConfig(nextConfig);
                 try { localStorage.setItem('ari_meetings_v6', JSON.stringify(nextConfig)); } catch (e) {}
@@ -982,7 +1401,7 @@
                         });
                     }
                 } catch (e) {
-                    console.error("Erro ao salvar config de encontros:", e);
+                    console.warn("Aviso ao salvar config encontros:", e);
                 }
             };
 
@@ -1147,17 +1566,21 @@
                             updatedAt: new Date().toISOString()
                         });
                     }
-                    showToast(`🗑️ Turma ${classKey.replaceAll('_', ' ')} removida!`);
+                    showToast(`🗑️ Turma ${safeStr(classKey).replace(/_/g, ' ')} removida!`);
                 } catch (e) {
                     showToast("⚠️ Erro ao remover turma na nuvem.");
                 }
             };
 
             const updateMissionEval = async (code, field, val) => {
-                setMissionsDb(prev => prev.map(m => m.code === code ? {
-                    ...m,
-                    evaluation: { ...(m.evaluation || {}), [field]: val }
-                } : m));
+                let targetMission = null;
+                setMissionsDb(prev => prev.map(m => {
+                    if (m.code === code) {
+                        targetMission = { ...m, evaluation: { ...(m.evaluation || {}), [field]: val } };
+                        return targetMission;
+                    }
+                    return m;
+                }));
                 if (missionData && missionData.code === code) {
                     setMissionData(prev => ({
                         ...prev,
@@ -1170,6 +1593,7 @@
                         await getMissionsCol().doc(code).set({
                             evaluation: { [field]: val }
                         }, { merge: true });
+                        if (targetMission) await upsertMissionInFastIndex(targetMission);
                     }
                 } catch (e) {}
             };
@@ -1178,32 +1602,68 @@
                 setConfirmDeleteModal(null);
                 setLoading(true);
                 await ensureAuth();
-                for (const c of codesArray) {
-                    try {
-                        if (db) await getMissionsCol().doc(c).delete();
-                    } catch (e) {}
-                }
-                setMissionsDb(prev => prev.filter(m => !codesArray.includes(m.code)));
+                const toDeleteObjs = missionsDb.filter(m => codesArray.includes(m.code));
+                await Promise.all(
+                    codesArray.map(async (c) => {
+                        try { if (db) await getMissionsCol().doc(c).delete(); } catch (e) {}
+                    })
+                );
+                await removeMissionsFromFastIndex(toDeleteObjs);
+                setMissionsDb(prev => {
+                    const next = prev.filter(m => !codesArray.includes(m.code));
+                    try { localStorage.setItem('ari_index_cache_v7', JSON.stringify(next)); } catch (e) {}
+                    return next;
+                });
                 setSelectedMissions([]);
                 setLoading(false);
                 showToast(`🗑️ ${codesArray.length} relatório(s) excluído(s) do Firebase.`);
             };
 
             const downloadPDF = () => {
-                const element = document.getElementById('report-page');
+                const isFolder = reportMode === 'folder';
+                const element = document.getElementById(isFolder ? 'report-folder-container' : 'report-page');
                 if (!element || typeof html2pdf === 'undefined') {
                     window.print();
                     return;
                 }
                 setGenPdf(true);
+                const safeTitle = (missionData.projectTitle || missionData.code || 'Projeto')
+                    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                    .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+                const fileName = isFolder
+                    ? `Folder_${safeTitle || missionData.code}.pdf`
+                    : `Relatorio_${safeTitle || missionData.code}.pdf`;
+
                 html2pdf().set({
                     margin: 0,
-                    filename: `Relatorio_${missionData.code}.pdf`,
-                    image: { type: 'jpeg', quality: 0.98 },
+                    filename: fileName,
+                    image: { type: 'jpeg', quality: 0.96 },
                     html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
-                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                    pagebreak: { mode: ['css', 'legacy'] },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: isFolder ? 'landscape' : 'portrait' }
                 }).from(element).save().then(() => setGenPdf(false)).catch(() => setGenPdf(false));
             };
+
+            const handlePrintReport = () => {
+                const styleId = 'dynamic-print-orientation';
+                let st = document.getElementById(styleId);
+                if (!st) {
+                    st = document.createElement('style');
+                    st.id = styleId;
+                    document.head.appendChild(st);
+                }
+                st.innerHTML = reportMode === 'folder'
+                    ? '@page { size: A4 landscape; margin: 0; }'
+                    : '@page { size: A4 portrait; margin: 0; }';
+                window.print();
+            };
+
+            // Notificação flutuante global (agora visível em TODAS as telas do aplicativo!)
+            const toastBanner = toast ? (
+                <div className="fixed bottom-6 right-6 bg-blue-950 border-4 border-amber-400 text-white font-kids font-bold text-base py-3.5 px-6 rounded-3xl shadow-2xl z-50 flex items-center gap-2 animate-pop no-print">
+                    {toast}
+                </div>
+            ) : null;
 
             // =================================================================
             // VIEW 1: LOGIN DA ÁREA RESTRITA (PROFESSORES E ADMIN)
@@ -1220,7 +1680,7 @@
                                         <h2 className="text-2xl font-kids font-bold text-blue-950 mt-0.5">Painel do Professor</h2>
                                     </div>
                                 </div>
-                                <button onClick={() => setView('landing')} className="w-10 h-10 rounded-2xl bg-blue-50 hover:bg-blue-100 font-black text-blue-800">✕</button>
+                                <button onClick={() => { setLoginError(''); setView('landing'); }} className="w-10 h-10 rounded-2xl bg-blue-50 hover:bg-blue-100 font-black text-blue-800">✕</button>
                             </div>
 
                             <div className="space-y-4">
@@ -1230,11 +1690,16 @@
                                 <input
                                     type="password"
                                     value={teacherPass}
-                                    onChange={e => setTeacherPass(e.target.value)}
+                                    onChange={e => { setTeacherPass(e.target.value); if (loginError) setLoginError(''); }}
                                     onKeyDown={e => e.key === 'Enter' && loginWithPassword()}
                                     placeholder="Senha..."
                                     className="w-full bg-blue-50/40 border-2 border-blue-200 rounded-2xl p-4 text-center font-bold text-lg text-blue-950 focus:outline-none focus:border-blue-600"
                                 />
+                                {loginError && (
+                                    <div className="bg-rose-50 border-2 border-rose-200 text-rose-700 text-xs font-black rounded-2xl p-3 text-center animate-pop">
+                                        {loginError}
+                                    </div>
+                                )}
                                 <button
                                     onClick={() => loginWithPassword()}
                                     disabled={loading}
@@ -1244,6 +1709,7 @@
                                 </button>
                             </div>
                         </div>
+                        {toastBanner}
                     </div>
                 );
             }
@@ -1254,22 +1720,24 @@
             if (view === 'teacher-panel') {
                 const effectiveSede = userRole === 'ADMIN' ? filterSede : userRole;
 
-                // BUSCA GLOBAL EM 100% DOS RELATÓRIOS DO FIREBASE
-                const allCampusMissions = missionsDb.filter(m => effectiveSede === 'ALL' || m.team?.campus === effectiveSede);
+                // BUSCA GLOBAL EM 100% DOS RELATÓRIOS DO FIREBASE (com proteção contra campos legados nulos/não-texto)
+                const safeMissionsList = Array.isArray(missionsDb) ? missionsDb.filter(Boolean) : [];
+                const allCampusMissions = safeMissionsList.filter(m => effectiveSede === 'ALL' || safeStr(m?.team?.campus).toUpperCase() === effectiveSede);
                 const visibleMissions = allCampusMissions.filter(m => {
-                    const matchGrade = filterGrade === 'ALL' || (m.team?.classInfo && m.team.classInfo.startsWith(filterGrade));
+                    const classInfoStr = safeStr(m?.team?.classInfo);
+                    const matchGrade = filterGrade === 'ALL' || classInfoStr.startsWith(filterGrade);
                     const q = searchTerm.trim().toLowerCase();
                     const matchSearch = !q ||
-                        (m.code || '').toLowerCase().includes(q) ||
-                        (m.projectTitle || '').toLowerCase().includes(q) ||
-                        (m.team?.classInfo || '').toLowerCase().includes(q) ||
-                        (m.team?.builder || '').toLowerCase().includes(q) ||
-                        (m.team?.programmer || '').toLowerCase().includes(q) ||
-                        (m.team?.controller || '').toLowerCase().includes(q);
+                        safeStr(m?.code).toLowerCase().includes(q) ||
+                        safeStr(m?.projectTitle).toLowerCase().includes(q) ||
+                        classInfoStr.toLowerCase().includes(q) ||
+                        safeStr(m?.team?.builder).toLowerCase().includes(q) ||
+                        safeStr(m?.team?.programmer).toLowerCase().includes(q) ||
+                        safeStr(m?.team?.controller).toLowerCase().includes(q);
                     return matchGrade && matchSearch;
                 });
 
-                const currentDevMeeting = meetingsConfig[devMeetingTab];
+                const currentDevMeeting = (meetingsConfig && meetingsConfig[devMeetingTab]) || INITIAL_MEETINGS_CONFIG[devMeetingTab];
 
                 const toggleSelectAllVisible = (checked) => {
                     if (checked) setSelectedMissions(visibleMissions.map(m => m.code));
@@ -1280,38 +1748,82 @@
                     setSelectedMissions(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
                 };
 
-                const registeredClassesList = Object.entries(studentsDb)
-                    .filter(([key]) => effectiveSede === 'ALL' || key.startsWith(effectiveSede));
+                const registeredClassesList = Object.entries(studentsDb || {})
+                    .filter(([key, list]) => Array.isArray(list) && (effectiveSede === 'ALL' || safeStr(key).startsWith(effectiveSede)));
 
                 return (
-                    <div className="min-h-screen p-4 md:p-6 animate-pop">
-                        <div className="max-w-6xl mx-auto space-y-6">
-                            {/* Cabeçalho Docente Institucional Azul & Branco */}
-                            <div className="bg-white border-2 border-blue-200 p-5 rounded-3xl shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+                    <div className="min-h-screen p-4 md:p-8 animate-pop">
+                        <div className="max-w-7xl mx-auto space-y-6">
+                            {/* Cabeçalho do Painel do Professor */}
+                            <div className="bg-white border-2 border-blue-200 rounded-3xl p-5 shadow-md flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                                 <div className="flex items-center gap-4">
                                     <SchoolLogo className="h-14" />
                                     <div>
                                         <div className="flex items-center gap-2 flex-wrap">
-                                            <h2 className="text-2xl font-kids font-bold text-blue-950">Gestão Robótica Ari de Sá</h2>
-                                            <span className="px-3 py-1 rounded-full text-xs font-black uppercase bg-blue-100 text-blue-900 border border-blue-300">
-                                                {userRole === 'ADMIN' ? '👑 Administrador Geral (AD + LC + WS)' : `🏫 Professor Sede ${userRole}`}
+                                            <h2 className="text-2xl font-kids font-bold text-blue-950">Painel do Professor</h2>
+                                            <span className="bg-blue-100 text-blue-900 text-xs font-black px-3 py-0.5 rounded-full uppercase">
+                                                {userRole === 'ADMIN' ? '👑 Admin Geral' : `🏫 Sede ${userRole}`}
                                             </span>
                                         </div>
                                         <p className="text-xs md:text-sm font-bold text-slate-500 mt-1">
-                                            {loading
-                                                ? "⏳ Sincronizando relatórios com o Firebase..."
-                                                : <>Exibindo <strong>{visibleMissions.length}</strong> de <strong>{allCampusMissions.length}</strong> relatórios salvos no Firebase.</>}
+                                            {loadingCatalog
+                                                ? "⚡ Carregando catálogo rápido..."
+                                                : <>Exibindo <strong>{visibleMissions.length}</strong> de <strong>{allCampusMissions.length}</strong> relatórios salvos.</>}
                                         </p>
                                     </div>
                                 </div>
 
-                                <div className="flex flex-wrap gap-2">
+                                <div className="flex flex-wrap gap-2 items-center">
                                     <button
-                                        onClick={() => { setView('landing'); setUserRole(null); setTeacherPass(''); }}
+                                        onClick={() => rebuildFastIndexFromLegacy(true)}
+                                        disabled={loadingCatalog}
+                                        className="btn-3d px-4 py-2.5 rounded-2xl bg-blue-50 hover:bg-blue-100 border-2 border-b-4 border-blue-200 text-xs font-black text-blue-900 uppercase"
+                                        title="Sincronizar todos os documentos do banco de dados com o catálogo rápido"
+                                    >
+                                        {loadingCatalog ? '⏳ Sincronizando...' : '🔄 Sincronizar Banco'}
+                                    </button>
+                                    <button
+                                        onClick={() => { clearTeacherSession(); setView('landing'); setUserRole(null); setTeacherPass(''); }}
                                         className="btn-3d px-5 py-2.5 rounded-2xl bg-blue-700 hover:bg-blue-600 border-b-4 border-blue-950 text-xs font-black text-white uppercase"
                                     >
                                         Sair do Painel
                                     </button>
+                                </div>
+                            </div>
+
+                            {/* Controle Rápido: Trava de Sede deste Tablet (Evita alunos criarem na sede errada) */}
+                            <div className="bg-blue-50/80 border-2 border-blue-200 rounded-3xl px-5 py-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                                <div className="flex items-center gap-2.5">
+                                    <span className="text-xl">🔒</span>
+                                    <div>
+                                        <div className="text-xs font-black text-blue-950 uppercase">Trava de Sede para este Tablet / Computador</div>
+                                        <div className="text-[11px] font-bold text-slate-500">
+                                            {lockedCampus
+                                                ? `Este dispositivo está travado na sede ${lockedCampus}. Os alunos não poderão escolher outra sede.`
+                                                : `Livre. Você também pode usar o link direto com ?sede=AD, ?sede=LC ou ?sede=WS.`}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex gap-1.5 bg-white p-1 rounded-2xl border border-blue-200 shrink-0">
+                                    {[
+                                        { val: '', label: '🔓 Livre' },
+                                        { val: 'AD', label: 'AD' },
+                                        { val: 'LC', label: 'LC' },
+                                        { val: 'WS', label: 'WS' }
+                                    ].filter(opt => userRole === 'ADMIN' || opt.val === '' || opt.val === userRole).map(opt => (
+                                        <button
+                                            key={opt.label}
+                                            type="button"
+                                            onClick={() => handleSetTabletLock(opt.val)}
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+                                                lockedCampus === opt.val
+                                                    ? 'bg-blue-700 text-white shadow'
+                                                    : 'text-blue-900 hover:bg-blue-50'
+                                            }`}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    ))}
                                 </div>
                             </div>
 
@@ -1585,7 +2097,7 @@
                                             ) : (
                                                 registeredClassesList.map(([key, list]) => (
                                                     <span key={key} className="text-xs bg-blue-50 border border-blue-200 pl-3 pr-2 py-1 rounded-full text-blue-900 font-bold flex items-center gap-1.5">
-                                                        <span>{key.replaceAll('_', ' ')} <strong className="text-blue-700">({list.length} alunos)</strong></span>
+                                                        <span>{safeStr(key).replace(/_/g, ' ')} <strong className="text-blue-700">({list.length} alunos)</strong></span>
                                                         <button
                                                             type="button"
                                                             onClick={() => handleDeleteClassRoster(key)}
@@ -1764,7 +2276,7 @@
                                                                         onClick={() => handleLoadMission(m.code, 'report')}
                                                                         className="px-3 py-1.5 bg-amber-100 hover:bg-amber-400 text-amber-900 rounded-xl text-xs font-black transition-colors"
                                                                     >
-                                                                        Folha A4
+                                                                        📥 Download
                                                                     </button>
                                                                     <button
                                                                         onClick={() => setConfirmDeleteModal([m.code])}
@@ -1780,8 +2292,8 @@
                                             </table>
                                             {visibleMissions.length === 0 && (
                                                 <div className="p-10 text-center text-slate-400 font-bold">
-                                                    {loading
-                                                        ? "⏳ Carregando relatórios salvos na nuvem..."
+                                                    {loadingCatalog
+                                                        ? "⚡ Carregando catálogo rápido de relatórios..."
                                                         : "Nenhum relatório encontrado com estes filtros."}
                                                 </div>
                                             )}
@@ -1790,235 +2302,508 @@
                                 </>
                             )}
                         </div>
+                        {toastBanner}
                     </div>
                 );
             }
 
             // =================================================================
-            // VIEW 3: FOLHA DE RELATÓRIO A4 OFICIAL (COMPATÍVEL COM RELATÓRIOS ANTIGOS E NOVOS)
+            // VIEW 3: DOWNLOAD DO RELATÓRIO (MODO RETRATO 1 PÁGINA + MODO FOLDER PAISAGEM 3 COLUNAS)
             // =================================================================
             if (view === 'report' && missionData) {
                 const m1 = missionData.meeting1 || {};
                 const m2 = missionData.meeting2 || {};
                 const m3 = missionData.meeting3 || {};
+                const gamification = calculateGamification(missionData);
 
                 return (
-                    <div className="min-h-screen bg-slate-200 py-6 px-2 text-black overflow-auto">
-                        <div className="fixed top-4 right-4 flex flex-col gap-2 z-50 no-print">
-                            <button
-                                onClick={() => setView(userRole ? 'teacher-panel' : 'dashboard')}
-                                className="btn-3d px-5 py-2.5 bg-white hover:bg-blue-50 border-2 border-b-4 border-blue-300 rounded-2xl text-xs font-black text-blue-950 shadow-lg"
-                            >
-                                ⬅ Voltar
-                            </button>
-                            <button
-                                onClick={downloadPDF}
-                                disabled={genPdf}
-                                className="btn-3d px-5 py-2.5 bg-blue-700 hover:bg-blue-600 border-b-4 border-blue-950 text-white rounded-2xl text-xs font-black shadow-lg"
-                            >
-                                {genPdf ? 'Gerando PDF...' : '📥 Baixar PDF'}
-                            </button>
-                            <button
-                                onClick={() => window.print()}
-                                className="btn-3d px-5 py-2.5 bg-amber-400 hover:bg-amber-300 border-b-4 border-amber-600 text-blue-950 rounded-2xl text-xs font-black shadow-lg"
-                            >
-                                🖨️ Imprimir A4
-                            </button>
+                    <div className="min-h-screen bg-slate-200 py-5 px-2 text-black overflow-auto">
+                        {/* Barra de Controle Superior (Não impressa) */}
+                        <div className="max-w-5xl mx-auto mb-4 bg-white border-2 border-blue-200 rounded-3xl p-3.5 shadow-lg flex flex-col md:flex-row justify-between items-center gap-3 no-print">
+                            <div className="flex items-center gap-2 flex-wrap justify-center">
+                                <button
+                                    onClick={() => setView(userRole ? 'teacher-panel' : 'dashboard')}
+                                    className="btn-3d px-4 py-2 bg-blue-50 hover:bg-blue-100 border-2 border-b-4 border-blue-200 rounded-2xl text-xs font-black text-blue-950"
+                                >
+                                    ⬅ Voltar
+                                </button>
+
+                                <div className="flex bg-blue-50 p-1 rounded-2xl border border-blue-200">
+                                    <button
+                                        onClick={() => setReportMode('portrait')}
+                                        className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all ${
+                                            reportMode === 'portrait' ? 'bg-blue-700 text-white shadow' : 'text-blue-900 hover:bg-blue-100'
+                                        }`}
+                                    >
+                                        📄 Retrato (1 Página)
+                                    </button>
+                                    <button
+                                        onClick={() => setReportMode('folder')}
+                                        className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all ${
+                                            reportMode === 'folder' ? 'bg-blue-700 text-white shadow' : 'text-blue-900 hover:bg-blue-100'
+                                        }`}
+                                    >
+                                        🗂️ Folder Dobrável (3 Colunas)
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={downloadPDF}
+                                    disabled={genPdf}
+                                    className="btn-3d px-5 py-2.5 bg-blue-700 hover:bg-blue-600 border-b-4 border-blue-950 text-white rounded-2xl text-xs font-black shadow"
+                                >
+                                    {genPdf ? 'Gerando PDF...' : '📥 Download PDF'}
+                                </button>
+                                <button
+                                    onClick={handlePrintReport}
+                                    className="btn-3d px-5 py-2.5 bg-amber-400 hover:bg-amber-300 border-b-4 border-amber-600 text-blue-950 rounded-2xl text-xs font-black shadow"
+                                >
+                                    🖨️ Imprimir
+                                </button>
+                            </div>
                         </div>
 
-                        <div id="report-page" className="a4-paper">
-                            {/* Cabeçalho A4 com Logo da Escola + Aribot */}
-                            <div className="relative flex justify-between items-center border-b-2 border-blue-900 pb-2 mb-2 avoid-break">
-                                <div className="h-14 w-28 flex items-center">
-                                    <SchoolLogo className="max-h-full max-w-full" />
-                                </div>
-                                <div className="text-center">
-                                    <h1 className="text-2xl font-kids font-bold uppercase text-blue-950 leading-none">Relatório de Missão</h1>
-                                    <h2 className="text-xs font-extrabold text-blue-700 uppercase tracking-widest mt-0.5">Robótica Ari de Sá • Diário de Bordo Digital</h2>
-                                    <p className="font-mono text-base font-black text-slate-900 mt-1">{missionData.code}</p>
-                                </div>
-                                <div className="h-14 w-28 flex items-center justify-end gap-2">
-                                    <span className="text-[10px] bg-blue-100 text-blue-900 px-2 py-0.5 rounded-full uppercase font-black">
-                                        {missionData.level || 'senior'}
-                                    </span>
-                                    <AribotAvatar className="w-12 h-12" />
-                                </div>
+                        {reportMode === 'folder' && (
+                            <div className="max-w-5xl mx-auto mb-4 bg-blue-900 text-white rounded-2xl px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 no-print shadow">
+                                <span>💡</span>
+                                <span>Dica do Folder Dobrável: Imprima em <strong>Paisagem • Frente e Verso (virar na borda curta)</strong> e dobre nas linhas pontilhadas!</span>
                             </div>
+                        )}
 
-                            {/* Identificação da Equipe */}
-                            <div className="bg-blue-50/60 border border-blue-200 p-2.5 rounded-xl mb-2 text-xs avoid-break">
-                                <div className="grid grid-cols-2 gap-4 mb-1.5">
-                                    <div>
-                                        <span className="font-black uppercase text-[9px] text-blue-700 block">Nome do Projeto</span>
-                                        <span className="font-extrabold text-blue-950">{missionData.projectTitle || "Sem nome"}</span>
+                        {/* ==================== FORMATO 1: RETRATO (1 PÁGINA LIMPA E OTIMIZADA) ==================== */}
+                        {reportMode === 'portrait' && (
+                            <div id="report-page" className="a4-paper">
+                                {/* Seção do Título: Logo Maior à Esquerda, Nome do Projeto no Centro (sem código e sem Junior/Sênior), Aribot Maior à Direita */}
+                                <div className="flex justify-between items-center border-b-2 border-blue-900 pb-2 mb-2 avoid-break gap-2">
+                                    <div className="h-20 w-40 flex items-center justify-start shrink-0">
+                                        <SchoolLogo className="max-h-full max-w-full" />
                                     </div>
-                                    <div>
-                                        <span className="font-black uppercase text-[9px] text-blue-700 block">Turma / Sede</span>
-                                        <span className="font-extrabold text-blue-950">{missionData.team?.classInfo || "-"}</span>
+                                    <div className="text-center flex-1 px-2">
+                                        <p className="text-[10px] font-black text-blue-700 uppercase tracking-widest leading-none">
+                                            Robótica Ari de Sá • Diário de Bordo Digital
+                                        </p>
+                                        <h1 className="text-xl font-kids font-bold uppercase text-blue-950 leading-tight mt-1">
+                                            Relatório de Missão
+                                        </h1>
+                                        <div className="mt-1 inline-block bg-blue-900 text-white px-4 py-1 rounded-xl font-kids font-bold text-base uppercase tracking-wide shadow-sm">
+                                            {missionData.projectTitle || "Projeto Conect3"}
+                                        </div>
                                     </div>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2 border-t border-blue-200 pt-1.5">
-                                    <div><span className="font-black uppercase text-[9px] text-blue-700 block">Construtor(a)</span>{missionData.team?.builder || "-"}</div>
-                                    <div><span className="font-black uppercase text-[9px] text-blue-700 block">Programador(a)</span>{missionData.team?.programmer || "-"}</div>
-                                    <div><span className="font-black uppercase text-[9px] text-blue-700 block">Controlador(a)</span>{missionData.team?.controller || "-"}</div>
-                                </div>
-                            </div>
-
-                            {/* Encontros 1, 2 e 3 */}
-                            <div className="flex flex-col gap-2 flex-grow">
-                                {/* Encontro 01 */}
-                                <div className="border border-blue-300 rounded-xl text-xs avoid-break flex-1 flex flex-col overflow-hidden">
-                                    <div className="bg-blue-900 text-white p-1.5 px-3 font-kids font-bold uppercase flex justify-between text-[11px]">
-                                        <span>Encontro 01: Conhecer (A Descoberta)</span>
-                                        <span>{m1.date || ""}</span>
-                                    </div>
-                                    <div className="p-2.5 grid grid-cols-4 gap-2 flex-grow items-center">
-                                        <div className="col-span-2 space-y-1">
-                                            <div><strong className="block text-blue-800 text-[9px] uppercase">Tema / Conexão com o Mundo</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m1.worldConnection || m1.concepts)}</p></div>
-                                            <div><strong className="block text-blue-800 text-[9px] uppercase">Peças & Recursos Explorados</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m1.resources)}</p></div>
-                                            {(m1.prototypeGoal || m1.testResults) && (
-                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Ação do Miniprotótipo / Testes</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m1.prototypeGoal || m1.testResults)}</p></div>
-                                            )}
-                                            <div>
-                                                <strong className="block text-blue-800 text-[9px] uppercase">Blocos Utilizados</strong>
-                                                <div className="flex flex-wrap gap-1 mt-0.5">
-                                                    {(m1.spikeBlocks || []).map(bid => {
-                                                        const b = SPIKE_BLOCKS.find(x => x.id === bid);
-                                                        return b ? <span key={bid} className={`px-1.5 py-0.5 rounded text-[8px] font-black ${b.bg} ${b.text}`}>{b.label}</span> : null;
-                                                    })}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-32">
-                                            {m1.photo ? <img src={m1.photo} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Miniprotótipo</span>}
-                                        </div>
-                                        <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-32">
-                                            {m1.codePhoto ? <img src={m1.codePhoto} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Código</span>}
-                                        </div>
+                                    <div className="h-20 w-24 flex items-center justify-end shrink-0">
+                                        <AribotAvatar className="w-20 h-20" />
                                     </div>
                                 </div>
 
-                                {/* Encontro 02 */}
-                                <div className="border border-blue-300 rounded-xl text-xs avoid-break flex-1 flex flex-col overflow-hidden">
-                                    <div className="bg-blue-900 text-white p-1.5 px-3 font-kids font-bold uppercase flex justify-between text-[11px]">
-                                        <span>Encontro 02: Conectar (A Missão)</span>
-                                        <span>{m2.date || ""}</span>
-                                    </div>
-                                    <div className="p-2.5 grid grid-cols-4 gap-2 flex-grow items-center">
-                                        <div className="col-span-2 space-y-1">
-                                            <div><strong className="block text-blue-800 text-[9px] uppercase">Desafios da Construção</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m2.constructionChallenges || m2.challenges)}</p></div>
-                                            {(m2.bugsFixed || m2.missionProgramming || m2.logic) && (
-                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Ajustes / Programação da Missão</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m2.bugsFixed || m2.missionProgramming || m2.logic)}</p></div>
-                                            )}
-                                            <div><strong className="block text-blue-800 text-[9px] uppercase">Resultado dos Testes</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m2.testStatus || m2.status)}</p></div>
-                                            <div>
-                                                <strong className="block text-blue-800 text-[9px] uppercase">Blocos Utilizados</strong>
-                                                <div className="flex flex-wrap gap-1 mt-0.5">
-                                                    {(m2.spikeBlocks || []).map(bid => {
-                                                        const b = SPIKE_BLOCKS.find(x => x.id === bid);
-                                                        return b ? <span key={bid} className={`px-1.5 py-0.5 rounded text-[8px] font-black ${b.bg} ${b.text}`}>{b.label}</span> : null;
-                                                    })}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-32">
-                                            {m2.photo ? <img src={m2.photo} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Construção</span>}
-                                        </div>
-                                        <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-32">
-                                            {m2.codePhoto ? <img src={m2.codePhoto} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Código</span>}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Encontro 03 */}
-                                <div className="border border-blue-300 rounded-xl text-xs avoid-break flex-1 flex flex-col overflow-hidden">
-                                    <div className="bg-blue-900 text-white p-1.5 px-3 font-kids font-bold uppercase flex justify-between text-[11px]">
-                                        <span>Encontro 03: Crescer (A Evolução)</span>
-                                        <span>{m3.date || ""}</span>
-                                    </div>
-                                    <div className="p-2.5 grid grid-cols-4 gap-2 flex-grow items-center">
-                                        <div className="col-span-2 space-y-1">
-                                            <div><strong className="block text-blue-800 text-[9px] uppercase">Melhoria / Super Upgrade</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m3.improvementType || m3.improvements)}</p></div>
-                                            <div><strong className="block text-blue-800 text-[9px] uppercase">Apresentação</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m3.presentationFeeling || m3.finalFeedback)}</p></div>
-                                            {(m3.teamworkEval || m3.resources) && (
-                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Trabalho em Equipe / Recursos</strong><p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">{formatReportField(m3.teamworkEval || m3.resources)}</p></div>
-                                            )}
-                                            <div>
-                                                <strong className="block text-blue-800 text-[9px] uppercase">Autoavaliação / Conclusão</strong>
-                                                <p className="bg-slate-50 p-1 border rounded text-[10px] leading-tight">
-                                                    {m3.selfRating ? `Nota da Equipe: ${m3.selfRating} / 5 ⭐` : formatReportField(m3.lessonsLearned || m3.lessons)}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-32">
-                                            {m3.photo ? <img src={m3.photo} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Melhoria</span>}
-                                        </div>
-                                        <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-32">
-                                            {m3.teamPhoto ? <img src={m3.teamPhoto} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Equipe</span>}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Rodapé de Avaliação do Professor */}
-                            <div className="mt-2 border-2 border-blue-900 rounded-xl p-2 avoid-break">
-                                <div className="flex justify-between items-center mb-1 border-b border-slate-300 pb-1">
-                                    <div>
-                                        {missionData.evaluation?.status === 'Completa' ? (
-                                            <div className="inline-block border-2 border-emerald-600 text-emerald-700 font-black px-3 py-0.5 rounded uppercase tracking-widest text-xs">
-                                                MISSÃO CUMPRIDA
-                                            </div>
-                                        ) : missionData.evaluation?.status === 'Incompleta' ? (
-                                            <span className="text-rose-600 font-black uppercase text-[10px] tracking-widest border border-rose-600 px-2 py-0.5 rounded">
-                                                Missão Incompleta
+                                {/* Cabeçalho Compacto: Turma/Sede + Desempenho no Topo + Equipe em Linha Única */}
+                                <div className="bg-blue-50/70 border border-blue-200 px-3 py-2 rounded-xl mb-2 text-xs avoid-break">
+                                    <div className="flex justify-between items-center border-b border-blue-200/80 pb-1.5 mb-1.5 gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-black uppercase text-[9px] text-blue-700 bg-white px-2 py-0.5 rounded border border-blue-200">
+                                                Turma / Sede
                                             </span>
-                                        ) : (
-                                            <span className="text-slate-400 italic text-[10px]">Aguardando Avaliação do Professor</span>
-                                        )}
+                                            <span className="font-extrabold text-blue-950 text-xs">
+                                                {missionData.team?.classInfo || "-"}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-2.5">
+                                            {missionData.evaluation?.status === 'Completa' ? (
+                                                <span className="border-2 border-emerald-600 text-emerald-700 bg-emerald-50 font-black px-2.5 py-0.5 rounded uppercase tracking-wider text-[9px]">
+                                                    ✓ Missão Cumprida
+                                                </span>
+                                            ) : missionData.evaluation?.status === 'Incompleta' ? (
+                                                <span className="border border-rose-600 text-rose-700 bg-rose-50 font-black px-2 py-0.5 rounded uppercase text-[9px]">
+                                                    Em Andamento
+                                                </span>
+                                            ) : null}
+                                            <div className="flex items-center gap-1">
+                                                <span className="text-[9px] uppercase font-black text-blue-900">Desempenho:</span>
+                                                <div className="flex gap-0.5 text-base leading-none">
+                                                    {[1, 2, 3, 4, 5].map(st => (
+                                                        <span key={st} className={st <= (missionData.evaluation?.stars || 0) ? "text-amber-400" : "text-slate-300"}>★</span>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[10px] uppercase font-black text-blue-950">Desempenho:</span>
-                                        <StarRating rating={missionData.evaluation?.stars || 0} readOnly={true} />
+                                    <div className="grid grid-cols-3 gap-2 text-[11px] leading-tight">
+                                        <div className="truncate"><span className="font-black uppercase text-[8px] text-blue-700 mr-1">Construtor(a):</span><strong className="text-slate-900">{missionData.team?.builder || "-"}</strong></div>
+                                        <div className="truncate"><span className="font-black uppercase text-[8px] text-blue-700 mr-1">Programador(a):</span><strong className="text-slate-900">{missionData.team?.programmer || "-"}</strong></div>
+                                        <div className="truncate"><span className="font-black uppercase text-[8px] text-blue-700 mr-1">Controlador(a):</span><strong className="text-slate-900">{missionData.team?.controller || "-"}</strong></div>
                                     </div>
                                 </div>
-                                <div>
-                                    <div className="text-[9px] font-black uppercase text-slate-400">Observações do Professor(a):</div>
-                                    <span className="print-line"></span>
-                                    <span className="print-line"></span>
-                                </div>
-                            </div>
 
-                            <div className="mt-2 text-center avoid-break">
-                                <div className="inline-block w-52 border-t border-slate-800 pt-1">
-                                    <p className="text-[9px] font-black uppercase text-blue-950">Assinatura do Professor(a)</p>
+                                {/* Encontros 1, 2 e 3 (Com mais respiro e fotos maiores!) */}
+                                <div className="flex flex-col gap-2.5 flex-grow">
+                                    {/* Encontro 01 */}
+                                    <div className="border border-blue-300 rounded-xl text-xs avoid-break flex-1 flex flex-col overflow-hidden">
+                                        <div className="bg-blue-900 text-white py-1.5 px-3 font-kids font-bold uppercase flex justify-between text-[11px]">
+                                            <span>Encontro 01: Conhecer (A Descoberta)</span>
+                                            <span>{m1.date || ""}</span>
+                                        </div>
+                                        <div className="p-2.5 grid grid-cols-4 gap-2.5 flex-grow items-center">
+                                            <div className="col-span-2 space-y-1.5">
+                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Tema / Conexão com o Mundo</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m1.worldConnection || m1.concepts)}</p></div>
+                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Peças & Recursos Explorados</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m1.resources)}</p></div>
+                                                {(m1.prototypeGoal || m1.testResults) && (
+                                                    <div><strong className="block text-blue-800 text-[9px] uppercase">Ação do Miniprotótipo / Testes</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m1.prototypeGoal || m1.testResults)}</p></div>
+                                                )}
+                                                <div>
+                                                    <strong className="block text-blue-800 text-[9px] uppercase">Blocos Utilizados</strong>
+                                                    <div className="flex flex-wrap gap-1 mt-0.5">
+                                                        {(m1.spikeBlocks || []).length > 0 ? (m1.spikeBlocks || []).map(bid => {
+                                                            const b = SPIKE_BLOCKS.find(x => x.id === bid);
+                                                            return b ? <span key={bid} className={`px-1.5 py-0.5 rounded text-[8px] font-black ${b.bg} ${b.text}`}>{b.label}</span> : null;
+                                                        }) : <span className="text-[9px] text-slate-400">-</span>}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-40">
+                                                {m1.photo ? <img src={m1.photo} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Miniprotótipo</span>}
+                                            </div>
+                                            <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-40">
+                                                {m1.codePhoto ? <img src={m1.codePhoto} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Código</span>}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Encontro 02 */}
+                                    <div className="border border-blue-300 rounded-xl text-xs avoid-break flex-1 flex flex-col overflow-hidden">
+                                        <div className="bg-blue-900 text-white py-1.5 px-3 font-kids font-bold uppercase flex justify-between text-[11px]">
+                                            <span>Encontro 02: Conectar (A Missão)</span>
+                                            <span>{m2.date || ""}</span>
+                                        </div>
+                                        <div className="p-2.5 grid grid-cols-4 gap-2.5 flex-grow items-center">
+                                            <div className="col-span-2 space-y-1.5">
+                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Desafios da Construção</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m2.constructionChallenges || m2.challenges)}</p></div>
+                                                {(m2.bugsFixed || m2.missionProgramming || m2.logic) && (
+                                                    <div><strong className="block text-blue-800 text-[9px] uppercase">Ajustes / Programação da Missão</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m2.bugsFixed || m2.missionProgramming || m2.logic)}</p></div>
+                                                )}
+                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Resultado dos Testes</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m2.testStatus || m2.status)}</p></div>
+                                                <div>
+                                                    <strong className="block text-blue-800 text-[9px] uppercase">Blocos Utilizados</strong>
+                                                    <div className="flex flex-wrap gap-1 mt-0.5">
+                                                        {(m2.spikeBlocks || []).length > 0 ? (m2.spikeBlocks || []).map(bid => {
+                                                            const b = SPIKE_BLOCKS.find(x => x.id === bid);
+                                                            return b ? <span key={bid} className={`px-1.5 py-0.5 rounded text-[8px] font-black ${b.bg} ${b.text}`}>{b.label}</span> : null;
+                                                        }) : <span className="text-[9px] text-slate-400">-</span>}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-40">
+                                                {m2.photo ? <img src={m2.photo} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Construção</span>}
+                                            </div>
+                                            <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-40">
+                                                {m2.codePhoto ? <img src={m2.codePhoto} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Código</span>}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Encontro 03 */}
+                                    <div className="border border-blue-300 rounded-xl text-xs avoid-break flex-1 flex flex-col overflow-hidden">
+                                        <div className="bg-blue-900 text-white py-1.5 px-3 font-kids font-bold uppercase flex justify-between text-[11px]">
+                                            <span>Encontro 03: Crescer (A Evolução)</span>
+                                            <span>{m3.date || ""}</span>
+                                        </div>
+                                        <div className="p-2.5 grid grid-cols-4 gap-2.5 flex-grow items-center">
+                                            <div className="col-span-2 space-y-1.5">
+                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Melhoria / Super Upgrade</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m3.improvementType || m3.improvements)}</p></div>
+                                                <div><strong className="block text-blue-800 text-[9px] uppercase">Apresentação</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m3.presentationFeeling || m3.finalFeedback)}</p></div>
+                                                {(m3.teamworkEval || m3.resources) && (
+                                                    <div><strong className="block text-blue-800 text-[9px] uppercase">Trabalho em Equipe / Recursos</strong><p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">{formatReportField(m3.teamworkEval || m3.resources)}</p></div>
+                                                )}
+                                                <div>
+                                                    <strong className="block text-blue-800 text-[9px] uppercase">Autoavaliação / Conclusão</strong>
+                                                    <p className="bg-slate-50 p-1.5 border rounded text-[10px] leading-tight">
+                                                        {m3.selfRating ? `Nota da Equipe: ${m3.selfRating} / 5 ⭐` : formatReportField(m3.lessonsLearned || m3.lessons)}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-40">
+                                                {m3.photo ? <img src={m3.photo} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Melhoria</span>}
+                                            </div>
+                                            <div className="col-span-1 border border-slate-200 rounded-lg overflow-hidden flex justify-center bg-slate-50 items-center h-40">
+                                                {m3.teamPhoto ? <img src={m3.teamPhoto} className="max-h-full w-full object-contain" /> : <span className="text-[9px] text-slate-400">Equipe</span>}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Rodapé Limpo: Apenas Assinatura do Professor */}
+                                <div className="mt-4 pt-3 text-center avoid-break">
+                                    <div className="inline-block w-64 border-t border-slate-800 pt-1">
+                                        <p className="text-[10px] font-black uppercase text-blue-950 tracking-wider">Assinatura do Professor(a)</p>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                        )}
+
+                        {/* ==================== FORMATO 2: FOLDER DOBRÁVEL (PAISAGEM 3 COLUNAS - FRENTE E VERSO) ==================== */}
+                        {reportMode === 'folder' && (
+                            <div id="report-folder-container">
+                                {/* PÁGINA 1: LADO EXTERNO (ABA CONECT3 | CONTRACAPA AVALIAÇÃO | CAPA FRONTAL) */}
+                                <div className="a4-landscape-page page-break-after">
+                                    {/* COLUNA 1 (ESQUERDA): ABA INTERNA — METODOLOGIA CONECT3 & CONQUISTAS */}
+                                    <div className="folder-col folder-fold-border justify-between">
+                                        <div className="flex-1 flex flex-col min-h-0">
+                                            <div className="border-b-2 border-blue-900 pb-2 mb-3 text-center shrink-0">
+                                                <h2 className="font-kids font-bold text-xl uppercase text-blue-950 leading-tight">Metodologia Conect3</h2>
+                                                <p className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">A Jornada Maker na Robótica</p>
+                                            </div>
+                                            <div className="flex-1 flex flex-col justify-between gap-2.5">
+                                                <div className="flex-1 flex flex-col justify-center bg-blue-50/70 border-2 border-blue-200 p-3.5 rounded-2xl">
+                                                    <div className="font-kids font-bold text-blue-900 text-sm mb-1">🔍 1. Conhecer (A Descoberta)</div>
+                                                    <p className="text-xs text-slate-700 leading-snug">Os alunos investigam um problema do mundo real, conhecem mecanismos do kit LEGO SPIKE e constroem um primeiro protótipo.</p>
+                                                </div>
+                                                <div className="flex-1 flex flex-col justify-center bg-blue-50/70 border-2 border-blue-200 p-3.5 rounded-2xl">
+                                                    <div className="font-kids font-bold text-blue-900 text-sm mb-1">⚙️ 2. Conectar (A Missão)</div>
+                                                    <p className="text-xs text-slate-700 leading-snug">Hora da engenharia e programação! A equipe constrói o robô principal, cria o algoritmo em blocos e pratica a "Caça aos Bugs".</p>
+                                                </div>
+                                                <div className="flex-1 flex flex-col justify-center bg-blue-50/70 border-2 border-blue-200 p-3.5 rounded-2xl">
+                                                    <div className="font-kids font-bold text-blue-900 text-sm mb-1">🚀 3. Crescer (A Evolução)</div>
+                                                    <p className="text-xs text-slate-700 leading-snug">A equipe aplica um Super Upgrade criativo, apresenta o projeto para a turma e reflete sobre o trabalho colaborativo.</p>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3.5 space-y-2 mt-3 shrink-0">
+                                            <div className="flex justify-between items-center">
+                                                <span className="font-kids font-bold text-sm text-blue-950">🏅 Conquistas da Tripulação</span>
+                                                <span className="bg-amber-400 text-blue-950 font-black text-xs px-2.5 py-0.5 rounded-full">⭐ {gamification.xp} XP</span>
+                                            </div>
+                                            <div className="text-xs font-extrabold text-blue-900">
+                                                Nível Alcançado: {gamification.levelEmoji} {gamification.levelTitle}
+                                            </div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {gamification.badges.length > 0 ? gamification.badges.map(b => (
+                                                    <span key={b.id} className="bg-white border border-amber-300 text-blue-950 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                                                        {b.icon} {b.title}
+                                                    </span>
+                                                )) : (
+                                                    <span className="text-xs text-slate-500 italic">Jornada de descobertas em progresso!</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* COLUNA 2 (CENTRO): CONTRACAPA — AVALIAÇÃO E OBSERVAÇÕES DO PROFESSOR */}
+                                    <div className="folder-col folder-fold-border justify-between">
+                                        <div className="flex-1 flex flex-col min-h-0">
+                                            <div className="border-b-2 border-blue-900 pb-2 mb-3 text-center shrink-0">
+                                                <h2 className="font-kids font-bold text-xl uppercase text-blue-950 leading-tight">Avaliação do Professor</h2>
+                                                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Acompanhamento Pedagógico</p>
+                                            </div>
+
+                                            <div className="bg-blue-50/70 border-2 border-blue-200 rounded-2xl p-4 text-center space-y-2.5 mb-4 shrink-0">
+                                                <div>
+                                                    {missionData.evaluation?.status === 'Completa' ? (
+                                                        <div className="inline-block border-2 border-emerald-600 text-emerald-700 bg-emerald-50 font-black px-4 py-1.5 rounded-xl uppercase tracking-widest text-sm">
+                                                            ✓ MISSÃO CUMPRIDA
+                                                        </div>
+                                                    ) : missionData.evaluation?.status === 'Incompleta' ? (
+                                                        <div className="inline-block border-2 border-rose-600 text-rose-700 bg-rose-50 font-black px-4 py-1.5 rounded-xl uppercase text-sm">
+                                                            Missão em Andamento
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-slate-400 italic text-xs">Aguardando Avaliação Docente</span>
+                                                    )}
+                                                </div>
+                                                <div className="flex flex-col items-center">
+                                                    <span className="text-[11px] font-black uppercase text-blue-900">Desempenho da Equipe</span>
+                                                    <div className="flex gap-1.5 text-3xl mt-1 leading-none">
+                                                        {[1, 2, 3, 4, 5].map(st => (
+                                                            <span key={st} className={st <= (missionData.evaluation?.stars || 0) ? "text-amber-400" : "text-slate-300"}>★</span>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex-1 flex flex-col justify-start">
+                                                <div className="text-xs font-black uppercase text-blue-900 mb-1.5">Observações do Professor(a):</div>
+                                                <span className="print-line"></span>
+                                                <span className="print-line"></span>
+                                                <span className="print-line"></span>
+                                                <span className="print-line"></span>
+                                                <span className="print-line"></span>
+                                                <span className="print-line"></span>
+                                                <span className="print-line"></span>
+                                            </div>
+                                        </div>
+
+                                        <div className="text-center space-y-2.5 pt-3 shrink-0">
+                                            <div className="w-60 mx-auto border-t-2 border-slate-800 pt-1.5">
+                                                <p className="text-[11px] font-black uppercase text-blue-950">Assinatura do Professor(a)</p>
+                                            </div>
+                                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                                Colégio Ari de Sá • Tecnologia Educacional
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    {/* COLUNA 3 (DIREITA): CAPA FRONTAL DO FOLDER */}
+                                    <div className="folder-col justify-between items-center text-center bg-gradient-to-b from-blue-50/70 to-white rounded-2xl border-2 border-blue-200 p-4">
+                                        <div className="w-full flex justify-center pt-1 shrink-0">
+                                            <SchoolLogo className="h-24" />
+                                        </div>
+
+                                        <div className="space-y-3 my-auto flex flex-col items-center w-full">
+                                            <div className="w-36 h-36 bg-white rounded-3xl p-2 border-2 border-blue-200 shadow-md flex items-center justify-center">
+                                                <AribotAvatar className="w-full h-full" />
+                                            </div>
+                                            <div>
+                                                <p className="text-xs font-black uppercase tracking-widest text-blue-700">Diário de Bordo Digital</p>
+                                                <h1 className="font-kids font-bold text-3xl uppercase text-blue-950 leading-tight mt-0.5">Relatório de Missão</h1>
+                                            </div>
+                                            <div className="bg-blue-900 text-white px-4 py-2.5 rounded-2xl font-kids font-bold text-xl uppercase tracking-wide shadow-md w-full leading-tight">
+                                                {missionData.projectTitle || "Projeto Conect3"}
+                                            </div>
+                                        </div>
+
+                                        <div className="w-full bg-white border-2 border-blue-200 rounded-2xl p-3.5 text-left text-xs space-y-2 shadow-sm shrink-0">
+                                            <div className="flex justify-between items-center border-b border-blue-100 pb-1.5">
+                                                <span className="font-black uppercase text-[10px] text-blue-700">Turma / Sede</span>
+                                                <span className="font-extrabold text-sm text-blue-950">{missionData.team?.classInfo || "-"}</span>
+                                            </div>
+                                            <div><span className="font-black uppercase text-[9.5px] text-blue-700 block leading-none">Construtor(a)</span><strong className="text-sm text-slate-900 leading-tight">{missionData.team?.builder || "-"}</strong></div>
+                                            <div><span className="font-black uppercase text-[9.5px] text-blue-700 block leading-none">Programador(a)</span><strong className="text-sm text-slate-900 leading-tight">{missionData.team?.programmer || "-"}</strong></div>
+                                            <div><span className="font-black uppercase text-[9.5px] text-blue-700 block leading-none">Controlador(a)</span><strong className="text-sm text-slate-900 leading-tight">{missionData.team?.controller || "-"}</strong></div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* PÁGINA 2: LADO INTERNO (3 COLUNAS — ENCONTRO 1 | ENCONTRO 2 | ENCONTRO 3) */}
+                                <div className="a4-landscape-page">
+                                    {/* COLUNA 1: ENCONTRO 01 */}
+                                    <div className="folder-col folder-fold-border">
+                                        <div className="shrink-0">
+                                            <div className="bg-blue-900 text-white px-3.5 py-2 rounded-xl font-kids font-bold uppercase flex justify-between items-center text-sm mb-2.5">
+                                                <span>01. Conhecer</span>
+                                                <span className="text-xs opacity-90">{m1.date || ""}</span>
+                                            </div>
+                                            <div className="space-y-2">
+                                                <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Tema / Conexão</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m1.worldConnection || m1.concepts)}</p></div>
+                                                <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Peças & Recursos</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m1.resources)}</p></div>
+                                                {(m1.prototypeGoal || m1.testResults) && (
+                                                    <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Ação do Miniprotótipo</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m1.prototypeGoal || m1.testResults)}</p></div>
+                                                )}
+                                                <div>
+                                                    <strong className="block text-blue-800 text-[10px] font-black uppercase">Blocos SPIKE</strong>
+                                                    <div className="flex flex-wrap gap-1 mt-1">
+                                                        {(m1.spikeBlocks || []).length > 0 ? (m1.spikeBlocks || []).map(bid => {
+                                                            const b = SPIKE_BLOCKS.find(x => x.id === bid);
+                                                            return b ? <span key={bid} className={`px-2 py-0.5 rounded-md text-[10px] font-black ${b.bg} ${b.text}`}>{b.label}</span> : null;
+                                                        }) : <span className="text-xs text-slate-400">-</span>}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 min-h-0 flex flex-col gap-2.5 mt-2.5">
+                                            <div className="flex-1 min-h-0 border-2 border-blue-100 rounded-xl overflow-hidden flex justify-center items-center bg-slate-50 p-1">
+                                                {m1.photo ? <img src={m1.photo} className="w-full h-full object-contain rounded-lg" /> : <span className="text-xs font-bold text-slate-400">Foto do Miniprotótipo</span>}
+                                            </div>
+                                            <div className="flex-1 min-h-0 border-2 border-blue-100 rounded-xl overflow-hidden flex justify-center items-center bg-slate-50 p-1">
+                                                {m1.codePhoto ? <img src={m1.codePhoto} className="w-full h-full object-contain rounded-lg" /> : <span className="text-xs font-bold text-slate-400">Foto do Código</span>}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* COLUNA 2: ENCONTRO 02 */}
+                                    <div className="folder-col folder-fold-border">
+                                        <div className="shrink-0">
+                                            <div className="bg-blue-900 text-white px-3.5 py-2 rounded-xl font-kids font-bold uppercase flex justify-between items-center text-sm mb-2.5">
+                                                <span>02. Conectar</span>
+                                                <span className="text-xs opacity-90">{m2.date || ""}</span>
+                                            </div>
+                                            <div className="space-y-2">
+                                                <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Desafios da Construção</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m2.constructionChallenges || m2.challenges)}</p></div>
+                                                {(m2.bugsFixed || m2.missionProgramming || m2.logic) && (
+                                                    <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Caça aos Bugs / Programação</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m2.bugsFixed || m2.missionProgramming || m2.logic)}</p></div>
+                                                )}
+                                                <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Resultado dos Testes</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m2.testStatus || m2.status)}</p></div>
+                                                <div>
+                                                    <strong className="block text-blue-800 text-[10px] font-black uppercase">Blocos SPIKE</strong>
+                                                    <div className="flex flex-wrap gap-1 mt-1">
+                                                        {(m2.spikeBlocks || []).length > 0 ? (m2.spikeBlocks || []).map(bid => {
+                                                            const b = SPIKE_BLOCKS.find(x => x.id === bid);
+                                                            return b ? <span key={bid} className={`px-2 py-0.5 rounded-md text-[10px] font-black ${b.bg} ${b.text}`}>{b.label}</span> : null;
+                                                        }) : <span className="text-xs text-slate-400">-</span>}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 min-h-0 flex flex-col gap-2.5 mt-2.5">
+                                            <div className="flex-1 min-h-0 border-2 border-blue-100 rounded-xl overflow-hidden flex justify-center items-center bg-slate-50 p-1">
+                                                {m2.photo ? <img src={m2.photo} className="w-full h-full object-contain rounded-lg" /> : <span className="text-xs font-bold text-slate-400">Foto da Construção</span>}
+                                            </div>
+                                            <div className="flex-1 min-h-0 border-2 border-blue-100 rounded-xl overflow-hidden flex justify-center items-center bg-slate-50 p-1">
+                                                {m2.codePhoto ? <img src={m2.codePhoto} className="w-full h-full object-contain rounded-lg" /> : <span className="text-xs font-bold text-slate-400">Foto do Código</span>}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* COLUNA 3: ENCONTRO 03 */}
+                                    <div className="folder-col">
+                                        <div className="shrink-0">
+                                            <div className="bg-blue-900 text-white px-3.5 py-2 rounded-xl font-kids font-bold uppercase flex justify-between items-center text-sm mb-2.5">
+                                                <span>03. Crescer</span>
+                                                <span className="text-xs opacity-90">{m3.date || ""}</span>
+                                            </div>
+                                            <div className="space-y-2">
+                                                <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Melhoria / Super Upgrade</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m3.improvementType || m3.improvements)}</p></div>
+                                                <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Apresentação</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m3.presentationFeeling || m3.finalFeedback)}</p></div>
+                                                {(m3.teamworkEval || m3.resources) && (
+                                                    <div><strong className="block text-blue-800 text-[10px] font-black uppercase">Trabalho em Equipe</strong><p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-semibold leading-snug">{formatReportField(m3.teamworkEval || m3.resources)}</p></div>
+                                                )}
+                                                <div>
+                                                    <strong className="block text-blue-800 text-[10px] font-black uppercase">Autoavaliação da Equipe</strong>
+                                                    <p className="bg-slate-50 px-2.5 py-1.5 border border-slate-200 rounded-lg text-[11.5px] font-bold text-blue-950 leading-snug">
+                                                        {m3.selfRating ? `Nota da Equipe: ${m3.selfRating} / 5 ⭐` : formatReportField(m3.lessonsLearned || m3.lessons)}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="flex-1 min-h-0 flex flex-col gap-2.5 mt-2.5">
+                                            <div className="flex-1 min-h-0 border-2 border-blue-100 rounded-xl overflow-hidden flex justify-center items-center bg-slate-50 p-1">
+                                                {m3.photo ? <img src={m3.photo} className="w-full h-full object-contain rounded-lg" /> : <span className="text-xs font-bold text-slate-400">Foto do Upgrade</span>}
+                                            </div>
+                                            <div className="flex-1 min-h-0 border-2 border-blue-100 rounded-xl overflow-hidden flex justify-center items-center bg-slate-50 p-1">
+                                                {m3.teamPhoto ? <img src={m3.teamPhoto} className="w-full h-full object-contain rounded-lg" /> : <span className="text-xs font-bold text-slate-400">Selfie da Equipe</span>}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        {toastBanner}
                     </div>
                 );
             }
 
             // =================================================================
-            // VIEW 4: DASHBOARD DAS CRIANÇAS (ENCONTROS 1, 2 E 3 - CABEÇALHO DESTRAVADO)
+            // VIEW 4: DASHBOARD DA MISSÃO (ENCONTROS 1, 2 E 3 - CABEÇALHO DESTRAVADO)
             // =================================================================
             if (view === 'dashboard' && missionData) {
-                const gamification = calculateGamification(missionData);
                 const step = missionData.currentStep || 1;
                 const currentMeetingKey = `meeting${step}`;
-                const currentConfig = meetingsConfig[step];
+                const currentConfig = (meetingsConfig && meetingsConfig[step]) || INITIAL_MEETINGS_CONFIG[step];
+                const gamification = calculateGamification(missionData);
 
                 return (
-                    <div className="min-h-screen p-3 md:p-6 pb-24 animate-pop">
-                        {/* Cabeçalho destravado (sem sticky) para não cobrir as questões ao rolar */}
-                        <header className="max-w-5xl mx-auto mb-6 bg-white border-2 border-blue-200 rounded-3xl p-4 md:p-5 shadow-md">
+                    <div className="min-h-screen p-4 md:p-6 pb-20 animate-pop">
+                        <header className="max-w-5xl mx-auto bg-white border-2 border-blue-200 rounded-3xl p-4 md:p-5 shadow-md mb-6">
                             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                                 <div className="flex items-center gap-3.5">
-                                    <AribotAvatar className="w-14 h-14 border-2 border-blue-200 shadow-sm" />
+                                    <div className="w-14 h-14 rounded-2xl bg-blue-50 border-2 border-blue-200 p-1 flex items-center justify-center shrink-0">
+                                        <AribotAvatar className="w-full h-full" />
+                                    </div>
                                     <div>
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <h1 className="font-kids font-bold text-xl md:text-2xl text-blue-950">{missionData.projectTitle}</h1>
-                                            <span className="font-mono text-sm bg-blue-100 text-blue-900 border-2 border-blue-300 px-3 py-0.5 rounded-xl font-black">
-                                                Código: {missionData.code}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <h1 className="font-kids font-bold text-xl md:text-2xl text-blue-950 leading-none">
+                                                {missionData.projectTitle || "Projeto Conect3"}
+                                            </h1>
+                                            <span className="font-mono font-black text-xs bg-blue-100 text-blue-900 border border-blue-300 px-2.5 py-0.5 rounded-xl">
+                                                {missionData.code}
                                             </span>
                                         </div>
                                         <p className="text-xs md:text-sm font-extrabold text-slate-500 mt-0.5">
@@ -2042,7 +2827,7 @@
 
                                 <div className="flex gap-2 w-full lg:w-auto justify-end">
                                     <button
-                                        onClick={() => setView('landing')}
+                                        onClick={() => { clearStudentSession(); setView(userRole ? 'teacher-panel' : 'landing'); }}
                                         className="btn-3d px-4 py-2.5 rounded-2xl bg-blue-50 hover:bg-blue-100 border-b-4 border-blue-200 text-xs md:text-sm font-black text-blue-900"
                                     >
                                         ⬅ Sair
@@ -2100,11 +2885,11 @@
                                     className="btn-3d p-3.5 rounded-3xl border-2 border-b-4 bg-amber-400 hover:bg-amber-300 border-amber-600 text-blue-950 flex items-center gap-3 text-left shadow-md"
                                 >
                                     <span className="text-3xl bg-white/50 w-12 h-12 rounded-2xl flex items-center justify-center shrink-0">
-                                        📄
+                                        📥
                                     </span>
                                     <div>
-                                        <div className="font-kids font-bold text-base md:text-lg leading-none">Relatório</div>
-                                        <div className="text-xs font-extrabold opacity-80 mt-0.5">Ver Folha A4</div>
+                                        <div className="font-kids font-bold text-base md:text-lg leading-none">Download</div>
+                                        <div className="text-xs font-extrabold opacity-80 mt-0.5">Ver Relatório</div>
                                     </div>
                                 </button>
                             </div>
@@ -2241,13 +3026,33 @@
                                 </div>
                             </div>
                         </div>
+                        {toastBanner}
                     </div>
                 );
             }
 
             // =================================================================
-            // VIEW 5: TELA INICIAL (ESTRUTURA DE TÍTULO CLÁSSICA + BOTÃO CANTO SUPERIOR DIREITO)
+            // VIEW 5: TELA INICIAL (SEDE EM 1º LUGAR + BUSCA SEM CÓDIGO COM LISTA OCULTA)
             // =================================================================
+            const trimmedStudentFilter = studentFindFilter.trim();
+            const isRosterExactMatch = activeRoster.includes(trimmedStudentFilter);
+            const hasUnlockedClassMissions = isRosterExactMatch || trimmedStudentFilter.length >= 3;
+
+            const filteredClassMissions = hasUnlockedClassMissions
+                ? classMissionsList.filter(m => {
+                    const q = trimmedStudentFilter.toLowerCase();
+                    if (isRosterExactMatch) {
+                        return (m.team?.builder || '').toLowerCase() === q ||
+                            (m.team?.programmer || '').toLowerCase() === q ||
+                            (m.team?.controller || '').toLowerCase() === q;
+                    }
+                    return (m.team?.builder || '').toLowerCase().includes(q) ||
+                        (m.team?.programmer || '').toLowerCase().includes(q) ||
+                        (m.team?.controller || '').toLowerCase().includes(q) ||
+                        (m.projectTitle || '').toLowerCase().includes(q);
+                })
+                : [];
+
             return (
                 <div className="min-h-screen flex flex-col justify-between p-4 md:p-6 relative animate-pop">
                     {/* Botão Discreto da Área Restrita no Canto Superior Direito (Estilo Clássico) */}
@@ -2277,222 +3082,407 @@
                     <div className="max-w-3xl w-full mx-auto my-4 space-y-6">
                         <div className="bg-white border-4 border-blue-200 rounded-3xl p-5 md:p-7 shadow-xl space-y-6">
                             
-                            {/* PASSO 1: SÉRIE, TURMA (1 A 9), TURNO E SEDE (AD, LC, WS) */}
+                            {/* PASSO 1: ESCOLHA DA SEDE PRIMEIRO (COM TRAVA CONTRA ERRO DE SEDE) */}
                             <div className="space-y-4">
-                                <div className="flex items-center gap-3">
-                                    <span className="w-9 h-9 rounded-2xl bg-blue-700 text-white font-kids font-bold text-lg flex items-center justify-center shadow">
-                                        1
-                                    </span>
-                                    <h2 className="font-kids font-bold text-xl md:text-2xl text-blue-950">
-                                        Qual é a sua Série e Turma?
-                                    </h2>
-                                </div>
-
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                    {[
-                                        { g: '2º', emoji: '🌱' },
-                                        { g: '3º', emoji: '⚡' },
-                                        { g: '4º', emoji: '🚀' },
-                                        { g: '5º', emoji: '👑' }
-                                    ].map(item => (
-                                        <button
-                                            key={item.g}
-                                            type="button"
-                                            onClick={() => updateClassFilter('grade', item.g)}
-                                            className={`btn-3d py-3.5 px-4 rounded-2xl border-b-4 font-kids font-bold text-xl flex items-center justify-center gap-2 transition-all ${
-                                                newClass.grade === item.g
-                                                    ? 'bg-blue-700 border-blue-950 text-white ring-4 ring-blue-200 scale-[1.03] shadow-md'
-                                                    : 'bg-blue-50/60 border-blue-200 text-blue-900 hover:bg-blue-100'
-                                            }`}
-                                        >
-                                            <span>{item.emoji}</span>
-                                            <span>{item.g} Ano</span>
-                                        </button>
-                                    ))}
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2">
-                                    <div className="md:col-span-6 bg-blue-50/50 p-3.5 rounded-2xl border-2 border-blue-100">
-                                        <span className="text-xs font-black text-blue-900 uppercase block mb-2">Turma</span>
-                                        <div className="grid grid-cols-9 gap-1">
-                                            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
-                                                <button
-                                                    key={num}
-                                                    type="button"
-                                                    onClick={() => updateClassFilter('number', num)}
-                                                    className={`btn-3d py-2.5 rounded-xl font-kids font-bold text-base border-b-4 ${
-                                                        newClass.number === num
-                                                            ? 'bg-blue-700 border-blue-950 text-white shadow'
-                                                            : 'bg-white border-blue-200 text-blue-900 hover:bg-blue-50'
-                                                    }`}
-                                                >
-                                                    {num}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-
-                                    <div className="md:col-span-3 bg-blue-50/50 p-3.5 rounded-2xl border-2 border-blue-100">
-                                        <span className="text-xs font-black text-blue-900 uppercase block mb-2">Turno</span>
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                            {[
-                                                { id: 'M', label: '☀️ Manhã' },
-                                                { id: 'T', label: '🌤️ Tarde' }
-                                            ].map(t => (
-                                                <button
-                                                    key={t.id}
-                                                    type="button"
-                                                    onClick={() => updateClassFilter('shift', t.id)}
-                                                    className={`btn-3d py-2.5 rounded-xl font-kids font-bold text-xs border-b-4 ${
-                                                        newClass.shift === t.id
-                                                            ? 'bg-blue-700 border-blue-950 text-white shadow'
-                                                            : 'bg-white border-blue-200 text-blue-900 hover:bg-blue-50'
-                                                    }`}
-                                                >
-                                                    {t.label}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-
-                                    <div className="md:col-span-3 bg-blue-50/50 p-3.5 rounded-2xl border-2 border-blue-100">
-                                        <span className="text-xs font-black text-blue-900 uppercase block mb-2">Sede</span>
-                                        <div className="grid grid-cols-3 gap-1.5">
-                                            {['AD', 'LC', 'WS'].map(s => (
-                                                <button
-                                                    key={s}
-                                                    type="button"
-                                                    onClick={() => updateClassFilter('campus', s)}
-                                                    className={`btn-3d py-2.5 rounded-xl font-kids font-bold text-sm border-b-4 ${
-                                                        newClass.campus === s
-                                                            ? 'bg-blue-700 border-blue-950 text-white shadow'
-                                                            : 'bg-white border-blue-200 text-blue-900 hover:bg-blue-50'
-                                                    }`}
-                                                >
-                                                    {s}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <hr className="border-blue-100 border-dashed" />
-
-                            {/* PASSO 2: ESCOLHER OS ALUNOS NA LISTA DA TURMA (OU DIGITAR SE AINDA NÃO IMPORTADA) */}
-                            <div className="space-y-4">
-                                <div className="flex flex-wrap justify-between items-center gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex items-center gap-3">
                                         <span className="w-9 h-9 rounded-2xl bg-blue-700 text-white font-kids font-bold text-lg flex items-center justify-center shadow">
-                                            2
+                                            1
                                         </span>
-                                        <div>
-                                            <h2 className="font-kids font-bold text-xl md:text-2xl text-blue-950">
-                                                Quem faz parte da sua Equipe?
-                                            </h2>
-                                            <p className="text-xs font-extrabold text-blue-600">
-                                                {activeRoster.length > 0
-                                                    ? `✨ Lista carregada (${activeRoster.length} alunos): ${newClass.grade} Ano • Turma ${newClass.number}-${newClass.shift} (${newClass.campus})`
-                                                    : `✏️ Digite os nomes abaixo (${newClass.grade} Ano • Turma ${newClass.number}-${newClass.shift} ${newClass.campus})`}
-                                            </p>
-                                        </div>
+                                        <h2 className="font-kids font-bold text-xl md:text-2xl text-blue-950">
+                                            {!newClass.campus ? 'Sede' : 'Sua Turma'}
+                                        </h2>
                                     </div>
 
-                                    {activeRoster.length > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setManualTypingMode(!manualTypingMode)}
-                                            className="text-xs font-black text-blue-700 hover:underline bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-200"
-                                        >
-                                            {manualTypingMode ? "📋 Voltar para a Lista da Turma" : "✏️ Meu nome não está na lista"}
-                                        </button>
-                                    )}
+                                    {lockedCampus ? (
+                                        <span className="bg-blue-100 text-blue-900 border-2 border-blue-300 px-3.5 py-1.5 rounded-2xl text-xs font-black flex items-center gap-1.5">
+                                            <span>🔒</span>
+                                            <span>Unidade {CAMPUS_NAMES[lockedCampus]} • {lockedCampus}</span>
+                                        </span>
+                                    ) : newClass.campus ? (
+                                        <div className="flex items-center gap-2 bg-blue-50 border-2 border-blue-200 pl-3.5 pr-2 py-1 rounded-2xl">
+                                            <span className="text-xs font-black text-blue-950">
+                                                🏫 {CAMPUS_NAMES[newClass.campus]} ({newClass.campus})
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => updateClassFilter('campus', '')}
+                                                className="text-[11px] font-black text-blue-700 hover:text-blue-900 bg-white border border-blue-200 px-2.5 py-0.5 rounded-xl transition-colors"
+                                            >
+                                                Trocar sede
+                                            </button>
+                                        </div>
+                                    ) : null}
                                 </div>
 
-                                {activeRoster.length > 0 && !manualTypingMode ? (
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                {/* Exibe os 3 botões de Sede apenas enquanto nenhuma sede estiver definida/travada */}
+                                {!lockedCampus && !newClass.campus && (
+                                    <div className="grid grid-cols-3 gap-3 animate-pop">
                                         {[
-                                            { key: 'builder', role: 'Construtor(a)', desc: 'Monta as peças', emoji: '🏗️' },
-                                            { key: 'programmer', role: 'Programador(a)', desc: 'Cria o código', emoji: '💻' },
-                                            { key: 'controller', role: 'Controlador(a)', desc: 'Testa e organiza', emoji: '🎮' }
-                                        ].map(item => (
-                                            <div key={item.key} className="p-4 rounded-3xl border-2 bg-blue-50/50 border-blue-200 space-y-2.5 shadow-sm">
-                                                <div className="flex items-center gap-2.5">
-                                                    <span className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center text-2xl shadow-sm">
-                                                        {item.emoji}
-                                                    </span>
-                                                    <div>
-                                                        <div className="font-kids font-bold text-base text-blue-950 leading-none">{item.role}</div>
-                                                        <div className="text-xs font-bold text-blue-600">{item.desc}</div>
-                                                    </div>
-                                                </div>
-                                                <select
-                                                    value={newClass[item.key]}
-                                                    onChange={e => setNewClass({ ...newClass, [item.key]: e.target.value })}
-                                                    className="w-full bg-white border-2 border-blue-200 p-3 rounded-2xl text-blue-950 font-extrabold text-sm focus:outline-none focus:border-blue-600 cursor-pointer shadow-inner"
-                                                >
-                                                    <option value="">👆 Toque para escolher...</option>
-                                                    {activeRoster.map(studentName => (
-                                                        <option key={studentName} value={studentName}>{studentName}</option>
-                                                    ))}
-                                                </select>
-                                            </div>
+                                            { id: 'AD', name: 'Aldeota' },
+                                            { id: 'LC', name: 'Luciano Cavalcante' },
+                                            { id: 'WS', name: 'Washington Soares' }
+                                        ].map(s => (
+                                            <button
+                                                key={s.id}
+                                                type="button"
+                                                onClick={() => updateClassFilter('campus', s.id)}
+                                                className="btn-3d p-4 rounded-2xl border-2 border-b-4 text-center flex flex-col items-center justify-center transition-all bg-blue-50/70 border-blue-200 text-blue-950 hover:bg-blue-700 hover:text-white hover:border-blue-950"
+                                            >
+                                                <span className="font-kids font-bold text-2xl leading-none">{s.id}</span>
+                                                <span className="text-[10px] md:text-xs font-bold opacity-85 mt-1 leading-tight">{s.name}</span>
+                                            </button>
                                         ))}
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                        <input value={newClass.builder} onChange={e => setNewClass({ ...newClass, builder: e.target.value })} className="bg-blue-50/50 border-2 border-blue-200 p-3.5 rounded-2xl text-blue-950 font-bold text-sm" placeholder="🏗️ Nome do Construtor" />
-                                        <input value={newClass.programmer} onChange={e => setNewClass({ ...newClass, programmer: e.target.value })} className="bg-blue-50/50 border-2 border-blue-200 p-3.5 rounded-2xl text-blue-950 font-bold text-sm" placeholder="💻 Nome do Programador" />
-                                        <input value={newClass.controller} onChange={e => setNewClass({ ...newClass, controller: e.target.value })} className="bg-blue-50/50 border-2 border-blue-200 p-3.5 rounded-2xl text-blue-950 font-bold text-sm" placeholder="🎮 Nome do Controlador" />
                                     </div>
                                 )}
 
-                                {/* Nome do Projeto */}
-                                <div className="pt-1">
-                                    <label className="text-xs font-black text-blue-900 uppercase block mb-1.5">Nome do Projeto</label>
-                                    <input
-                                        value={newClass.projectTitle}
-                                        onChange={e => setNewClass({ ...newClass, projectTitle: e.target.value })}
-                                        className="w-full bg-blue-50/40 border-2 border-blue-200 p-4 rounded-2xl text-blue-950 font-extrabold text-base focus:outline-none focus:border-blue-600"
-                                        placeholder="Nome do Projeto"
-                                    />
-                                </div>
+                                {/* Série, Turma e Turno (Liberados após escolher a Sede) */}
+                                {!newClass.campus ? (
+                                    <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl p-3.5 text-center text-sm font-extrabold text-amber-900 animate-pop">
+                                        👆 Toque na sua Sede acima para continuar.
+                                    </div>
+                                ) : (
+                                    <div className="space-y-4 pt-1 animate-pop">
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                            {[
+                                                { g: '2º', emoji: '🌱' },
+                                                { g: '3º', emoji: '⚡' },
+                                                { g: '4º', emoji: '🚀' },
+                                                { g: '5º', emoji: '👑' }
+                                            ].map(item => (
+                                                <button
+                                                    key={item.g}
+                                                    type="button"
+                                                    onClick={() => updateClassFilter('grade', item.g)}
+                                                    className={`btn-3d py-3 px-4 rounded-2xl border-b-4 font-kids font-bold text-xl flex items-center justify-center gap-2 transition-all ${
+                                                        newClass.grade === item.g
+                                                            ? 'bg-blue-700 border-blue-950 text-white ring-4 ring-blue-200 scale-[1.03] shadow-md'
+                                                            : 'bg-blue-50/60 border-blue-200 text-blue-900 hover:bg-blue-100'
+                                                    }`}
+                                                >
+                                                    <span>{item.emoji}</span>
+                                                    <span>{item.g} Ano</span>
+                                                </button>
+                                            ))}
+                                        </div>
 
-                                <button
-                                    type="button"
-                                    onClick={handleCreateMission}
-                                    disabled={loading}
-                                    className="btn-3d w-full py-4 bg-gradient-to-r from-blue-700 to-sky-600 hover:from-blue-600 hover:to-sky-500 border-b-8 border-blue-950 text-white font-kids font-bold text-2xl uppercase tracking-wider rounded-3xl shadow-xl flex items-center justify-center gap-3"
-                                >
-                                    <span>🚀</span>
-                                    <span>{loading ? 'Criando Missão...' : 'Iniciar Missão'}</span>
-                                </button>
+                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                                            <div className="md:col-span-8 bg-blue-50/50 p-3.5 rounded-2xl border-2 border-blue-100">
+                                                <span className="text-xs font-black text-blue-900 uppercase block mb-2">Turma</span>
+                                                <div className="grid grid-cols-9 gap-1.5">
+                                                    {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
+                                                        <button
+                                                            key={num}
+                                                            type="button"
+                                                            onClick={() => updateClassFilter('number', num)}
+                                                            className={`btn-3d py-2.5 rounded-xl font-kids font-bold text-base border-b-4 ${
+                                                                newClass.number === num
+                                                                    ? 'bg-blue-700 border-blue-950 text-white shadow'
+                                                                    : 'bg-white border-blue-200 text-blue-900 hover:bg-blue-50'
+                                                            }`}
+                                                        >
+                                                            {num}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div className="md:col-span-4 bg-blue-50/50 p-3.5 rounded-2xl border-2 border-blue-100">
+                                                <span className="text-xs font-black text-blue-900 uppercase block mb-2">Turno</span>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    {[
+                                                        { id: 'M', label: '☀️ Manhã' },
+                                                        { id: 'T', label: '🌤️ Tarde' }
+                                                    ].map(t => (
+                                                        <button
+                                                            key={t.id}
+                                                            type="button"
+                                                            onClick={() => updateClassFilter('shift', t.id)}
+                                                            className={`btn-3d py-2.5 rounded-xl font-kids font-bold text-xs border-b-4 ${
+                                                                newClass.shift === t.id
+                                                                    ? 'bg-blue-700 border-blue-950 text-white shadow'
+                                                                    : 'bg-white border-blue-200 text-blue-900 hover:bg-blue-50'
+                                                            }`}
+                                                        >
+                                                            {t.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
-                            {/* Continuar Missão com Código */}
-                            <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 items-center">
-                                <div className="flex items-center gap-2">
-                                    <span className="text-2xl">🔑</span>
-                                    <span className="font-kids font-bold text-base text-blue-950 whitespace-nowrap">
-                                        Já tem um Código?
-                                    </span>
-                                </div>
-                                <input
-                                    value={missionCodeInput}
-                                    onChange={e => setMissionCodeInput(e.target.value.toUpperCase())}
-                                    onKeyDown={e => e.key === 'Enter' && handleLoadMission(missionCodeInput)}
-                                    placeholder="CÓDIGO"
-                                    className="w-full sm:flex-1 bg-white border-2 border-blue-300 rounded-2xl px-4 py-2.5 text-center font-mono font-black text-lg text-blue-950 uppercase"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={() => handleLoadMission(missionCodeInput)}
-                                    disabled={loading}
-                                    className="btn-3d w-full sm:w-auto px-6 py-3 bg-amber-400 hover:bg-amber-300 border-b-4 border-amber-600 text-blue-950 rounded-2xl font-kids font-bold text-base uppercase"
-                                >
-                                    {loading ? 'Buscando...' : 'Continuar ➔'}
-                                </button>
-                            </div>
+                            {newClass.campus && (
+                                <>
+                                    <hr className="border-blue-100 border-dashed" />
+
+                                    {/* SELETOR DE MODO: NOVA MISSÃO VS CONTINUAR MISSÃO SEM CÓDIGO */}
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => setLandingActionTab('new')}
+                                            className={`btn-3d p-3.5 rounded-2xl border-2 border-b-4 font-kids font-bold text-base md:text-lg flex items-center justify-center gap-2 transition-all ${
+                                                landingActionTab === 'new'
+                                                    ? 'bg-blue-700 text-white border-blue-950 shadow-md'
+                                                    : 'bg-blue-50/60 text-blue-900 border-blue-200 hover:bg-blue-100'
+                                            }`}
+                                        >
+                                            <span>🚀</span>
+                                            <span>Nova Missão</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setLandingActionTab('continue')}
+                                            className={`btn-3d p-3.5 rounded-2xl border-2 border-b-4 font-kids font-bold text-base md:text-lg flex items-center justify-center gap-2 transition-all ${
+                                                landingActionTab === 'continue'
+                                                    ? 'bg-amber-400 text-blue-950 border-amber-600 shadow-md'
+                                                    : 'bg-amber-50/70 text-amber-950 border-amber-200 hover:bg-amber-100'
+                                            }`}
+                                        >
+                                            <span>📂</span>
+                                            <span>Continuar Missão</span>
+                                            {classMissionsList.length > 0 && (
+                                                <span className="bg-blue-900 text-white text-xs font-black px-2 py-0.5 rounded-full">
+                                                    {classMissionsList.length}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </div>
+
+                                    {/* ABA A: CRIAR NOVA MISSÃO */}
+                                    {landingActionTab === 'new' && (
+                                        <div className="space-y-4 animate-pop">
+                                            <div className="flex flex-wrap justify-between items-center gap-2">
+                                                <div className="flex items-center gap-3">
+                                                    <span className="w-9 h-9 rounded-2xl bg-blue-700 text-white font-kids font-bold text-lg flex items-center justify-center shadow">
+                                                        2
+                                                    </span>
+                                                    <div>
+                                                        <h2 className="font-kids font-bold text-xl md:text-2xl text-blue-950">
+                                                            Quem faz parte da sua Equipe?
+                                                        </h2>
+                                                        <p className="text-xs font-extrabold text-blue-600">
+                                                            {activeRoster.length > 0
+                                                                ? `✨ Lista carregada (${activeRoster.length} alunos): ${currentClassInfoLabel}`
+                                                                : `✏️ Digite os nomes abaixo (${currentClassInfoLabel})`}
+                                                        </p>
+                                                    </div>
+                                                </div>
+
+                                                {activeRoster.length > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setManualTypingMode(!manualTypingMode)}
+                                                        className="text-xs font-black text-blue-700 hover:underline bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-200"
+                                                    >
+                                                        {manualTypingMode ? "📋 Voltar para a Lista da Turma" : "✏️ Meu nome não está na lista"}
+                                                    </button>
+                                                )}
+                                            </div>
+
+                                            {activeRoster.length > 0 && !manualTypingMode ? (
+                                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                                    {[
+                                                        { key: 'builder', role: 'Construtor(a)', desc: 'Monta as peças', emoji: '🏗️' },
+                                                        { key: 'programmer', role: 'Programador(a)', desc: 'Cria o código', emoji: '💻' },
+                                                        { key: 'controller', role: 'Controlador(a)', desc: 'Testa e organiza', emoji: '🎮' }
+                                                    ].map(item => (
+                                                        <div key={item.key} className="p-4 rounded-3xl border-2 bg-blue-50/50 border-blue-200 space-y-2.5 shadow-sm">
+                                                            <div className="flex items-center gap-2.5">
+                                                                <span className="w-11 h-11 rounded-2xl bg-blue-700 text-white flex items-center justify-center text-2xl shadow-sm">
+                                                                    {item.emoji}
+                                                                </span>
+                                                                <div>
+                                                                    <div className="font-kids font-bold text-base text-blue-950 leading-none">{item.role}</div>
+                                                                    <div className="text-xs font-bold text-blue-600">{item.desc}</div>
+                                                                </div>
+                                                            </div>
+                                                            <select
+                                                                value={newClass[item.key]}
+                                                                onChange={e => setNewClass({ ...newClass, [item.key]: e.target.value })}
+                                                                className="w-full bg-white border-2 border-blue-200 p-3 rounded-2xl text-blue-950 font-extrabold text-sm focus:outline-none focus:border-blue-600 cursor-pointer shadow-inner"
+                                                            >
+                                                                <option value="">👆 Toque para escolher...</option>
+                                                                {activeRoster.map(studentName => (
+                                                                    <option key={studentName} value={studentName}>{studentName}</option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                    <input value={newClass.builder} onChange={e => setNewClass({ ...newClass, builder: e.target.value })} className="bg-blue-50/50 border-2 border-blue-200 p-3.5 rounded-2xl text-blue-950 font-bold text-sm" placeholder="🏗️ Nome do Construtor" />
+                                                    <input value={newClass.programmer} onChange={e => setNewClass({ ...newClass, programmer: e.target.value })} className="bg-blue-50/50 border-2 border-blue-200 p-3.5 rounded-2xl text-blue-950 font-bold text-sm" placeholder="💻 Nome do Programador" />
+                                                    <input value={newClass.controller} onChange={e => setNewClass({ ...newClass, controller: e.target.value })} className="bg-blue-50/50 border-2 border-blue-200 p-3.5 rounded-2xl text-blue-950 font-bold text-sm" placeholder="🎮 Nome do Controlador" />
+                                                </div>
+                                            )}
+
+                                            {/* Nome do Projeto */}
+                                            <div className="pt-1">
+                                                <label className="text-xs font-black text-blue-900 uppercase block mb-1.5">Nome do Projeto</label>
+                                                <input
+                                                    value={newClass.projectTitle}
+                                                    onChange={e => setNewClass({ ...newClass, projectTitle: e.target.value })}
+                                                    className="w-full bg-blue-50/40 border-2 border-blue-200 p-4 rounded-2xl text-blue-950 font-extrabold text-base focus:outline-none focus:border-blue-600"
+                                                    placeholder="Ex: Robô Ajudante"
+                                                />
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                onClick={handleCreateMission}
+                                                disabled={loading}
+                                                className="btn-3d w-full py-4 bg-gradient-to-r from-blue-700 to-sky-600 hover:from-blue-600 hover:to-sky-500 border-b-8 border-blue-950 text-white font-kids font-bold text-2xl uppercase tracking-wider rounded-3xl shadow-xl flex items-center justify-center gap-3"
+                                            >
+                                                <span>🚀</span>
+                                                <span>{loading ? 'Decolando...' : 'Iniciar Missão!'}</span>
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {/* ABA B: CONTINUAR MISSÃO SEM PRECISAR DE CÓDIGO (LISTA OCULTA POR NOME) */}
+                                    {landingActionTab === 'continue' && (
+                                        <div className="space-y-4 animate-pop">
+                                            <div className="flex items-center gap-3">
+                                                <span className="w-9 h-9 rounded-2xl bg-amber-400 text-blue-950 font-kids font-bold text-lg flex items-center justify-center shadow">
+                                                    2
+                                                </span>
+                                                <div>
+                                                    <h2 className="font-kids font-bold text-xl md:text-2xl text-blue-950">
+                                                        Encontre a sua Missão
+                                                    </h2>
+                                                    <p className="text-xs font-extrabold text-blue-600">
+                                                        Turma selecionada: {currentClassInfoLabel}
+                                                    </p>
+                                                </div>
+                                            </div>
+
+                                            {/* Filtro por Nome do Aluno (Lista Oculta: só exibe após escolher ou digitar o nome) */}
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                {activeRoster.length > 0 && (
+                                                    <select
+                                                        value={activeRoster.includes(studentFindFilter) ? studentFindFilter : ''}
+                                                        onChange={e => setStudentFindFilter(e.target.value)}
+                                                        className="bg-blue-50/60 border-2 border-blue-200 p-3 rounded-2xl text-blue-950 font-extrabold text-sm focus:outline-none focus:border-blue-600 cursor-pointer"
+                                                    >
+                                                        <option value="">👤 Escolha o seu nome na lista...</option>
+                                                        {activeRoster.map(stu => (
+                                                            <option key={stu} value={stu}>{stu}</option>
+                                                        ))}
+                                                    </select>
+                                                )}
+                                                <div className={`relative ${activeRoster.length === 0 ? 'sm:col-span-2' : ''}`}>
+                                                    <input
+                                                        value={studentFindFilter}
+                                                        onChange={e => setStudentFindFilter(e.target.value)}
+                                                        placeholder="🔎 Ou digite pelo menos 3 letras do seu nome..."
+                                                        className="w-full bg-blue-50/50 border-2 border-blue-200 p-3 pr-16 rounded-2xl text-blue-950 font-bold text-sm focus:outline-none focus:border-blue-600"
+                                                    />
+                                                    {studentFindFilter && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setStudentFindFilter('')}
+                                                            className="absolute right-2.5 top-2.5 text-xs font-black text-blue-700 bg-blue-100 hover:bg-blue-200 px-2.5 py-1 rounded-xl"
+                                                        >
+                                                            Limpar
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            {/* Cartões das Missões (Ocultos até o aluno informar o próprio nome) */}
+                                            {loadingCatalog ? (
+                                                <div className="p-8 text-center text-blue-700 font-kids font-bold text-base bg-blue-50/50 rounded-2xl border-2 border-blue-100">
+                                                    ⚡ Buscando missões da turma...
+                                                </div>
+                                            ) : !hasUnlockedClassMissions ? (
+                                                <div className="p-7 text-center bg-blue-50/50 rounded-2xl border-2 border-dashed border-blue-200 space-y-1.5">
+                                                    <div className="text-3xl">🔒</div>
+                                                    <p className="font-kids font-bold text-base text-blue-950">
+                                                        Escolha o seu nome acima para abrir a sua missão!
+                                                    </p>
+                                                    <p className="text-xs font-bold text-slate-500">
+                                                        {activeRoster.length > 0
+                                                            ? 'Selecione seu nome na lista da turma (ou digite pelo menos 3 letras) para ver apenas o relatório da sua equipe.'
+                                                            : 'Digite pelo menos 3 letras do seu nome ou do nome do robô para localizar sua equipe.'}
+                                                    </p>
+                                                </div>
+                                            ) : filteredClassMissions.length === 0 ? (
+                                                <div className="p-6 text-center bg-blue-50/50 rounded-2xl border-2 border-dashed border-blue-200 space-y-2">
+                                                    <p className="font-kids font-bold text-base text-blue-950">
+                                                        Nenhuma missão encontrada para {currentClassInfoLabel}
+                                                        {studentFindFilter ? ` com "${studentFindFilter}"` : ''}.
+                                                    </p>
+                                                    <p className="text-xs font-bold text-slate-500">
+                                                        Confira se a Sede, Série, Turma e Turno estão corretos ou clique em "Nova Missão".
+                                                    </p>
+                                                </div>
+                                            ) : (
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[340px] overflow-y-auto pr-1">
+                                                    {filteredClassMissions.map(m => (
+                                                        <button
+                                                            key={m.code}
+                                                            type="button"
+                                                            disabled={loading}
+                                                            onClick={() => handleLoadMission(m.code, 'dashboard')}
+                                                            className="btn-3d text-left bg-white hover:bg-blue-50 border-2 border-b-4 border-blue-200 hover:border-blue-500 rounded-2xl p-4 transition-all flex flex-col justify-between gap-2 shadow-sm"
+                                                        >
+                                                            <div>
+                                                                <div className="flex justify-between items-start gap-2">
+                                                                    <h3 className="font-kids font-bold text-lg text-blue-950 leading-tight">
+                                                                        🤖 {m.projectTitle || "Sem Título"}
+                                                                    </h3>
+                                                                    <span className="bg-blue-100 text-blue-900 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0">
+                                                                        Encontro 0{m.currentStep || 1}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="text-xs font-bold text-slate-600 mt-1.5 space-y-0.5">
+                                                                    <div>🏗️ {m.team?.builder || '-'}</div>
+                                                                    <div>💻 {m.team?.programmer || '-'}</div>
+                                                                    <div>🎮 {m.team?.controller || '-'}</div>
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex justify-between items-center pt-2 border-t border-blue-100">
+                                                                <span className="text-[10px] font-bold text-slate-400">
+                                                                    {m.startedAt ? new Date(m.startedAt).toLocaleDateString('pt-BR') : ''}
+                                                                </span>
+                                                                <span className="text-xs font-black text-blue-700">
+                                                                    {loading ? 'Abrindo...' : 'Entrar na Missão ➔'}
+                                                                </span>
+                                                            </div>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+
+                                            {/* Acesso alternativo por Código (opcional e discreto) */}
+                                            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-col sm:flex-row gap-2 items-center mt-2">
+                                                <span className="text-xs font-extrabold text-slate-500 whitespace-nowrap">
+                                                    🔑 Ou entrar com código antigo:
+                                                </span>
+                                                <input
+                                                    value={missionCodeInput}
+                                                    onChange={e => setMissionCodeInput(e.target.value.toUpperCase())}
+                                                    onKeyDown={e => e.key === 'Enter' && handleLoadMission(missionCodeInput)}
+                                                    placeholder="CÓDIGO"
+                                                    className="w-full sm:flex-1 bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-center font-mono font-black text-sm text-blue-950 uppercase"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleLoadMission(missionCodeInput)}
+                                                    disabled={loading}
+                                                    className="btn-3d w-full sm:w-auto px-4 py-2 bg-blue-700 hover:bg-blue-600 border-b-4 border-blue-950 text-white rounded-xl font-kids font-bold text-xs uppercase"
+                                                >
+                                                    Abrir
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </>
+                            )}
                         </div>
                     </div>
 
@@ -2500,17 +3490,17 @@
                         Desenvolvido por <strong className="text-blue-800">Adriano Sombra</strong> • Tecnologia Educacional & Robótica Ari de Sá
                     </footer>
 
-                    {toast && (
-                        <div className="fixed bottom-6 right-6 bg-blue-950 border-4 border-amber-400 text-white font-kids font-bold text-base py-3.5 px-6 rounded-3xl shadow-2xl z-50 flex items-center gap-2 animate-pop">
-                            {toast}
-                        </div>
-                    )}
+                    {toastBanner}
                 </div>
             );
         };
 
         const root = ReactDOM.createRoot(document.getElementById('root'));
-        root.render(<App />);
+        root.render(
+            <ErrorBoundary>
+                <App />
+            </ErrorBoundary>
+        );
     </script>
 </body>
 </html>
